@@ -1178,3 +1178,19 @@
     ;; The new command shifts every later index, so [2 :c1] is another node now.
     (t/is (= 4 (count (path.state/get-path state' :content))))
     (t/is (nil? (get-in state' [:workspace-local :edit-path id :edited-handler])))))
+
+
+(t/deftest selection-radius-updates-only-selected-eligible-nodes
+  (let [id      (random-uuid)
+        content (path/from-string "M0,0 L10,0 L10,10 L0,10 Z")
+        state   (pth/selectable-path-state
+                 id content {:nodes #{0 2} :segments #{} :handlers #{}})
+        updated (ptk/update (path.tools/set-selection-radius 3) state)
+        rounded (path.state/get-path updated :content)]
+    (t/is (= [3.0 nil 3.0 nil nil]
+             (mapv #(get-in % [:params :radius]) rounded)))
+    (t/is (= (path/get-points content) (path/get-points rounded)))
+    (t/is (= 2 (count (filter #(= :curve-to (:command %))
+                              (path/rendered-content rounded)))))
+    (t/is (= content (-> (ptk/update (path.tools/set-selection-radius 0) updated)
+                         (path.state/get-path :content))))))

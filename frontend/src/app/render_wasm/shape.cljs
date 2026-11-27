@@ -12,6 +12,7 @@
    [app.common.render-wasm.api.select :as wselect]
    [app.common.render-wasm.svg-derived :as svg-derived]
    [app.common.transit :as t]
+   [app.common.types.path :as path]
    [app.common.types.shape :as shape]
    [app.common.types.shape.layout :as ctl]
    [app.main.refs :as refs]
@@ -154,7 +155,7 @@
         (do
           (api/set-shape-type v)
           (when (or (= v :path) (= v :bool))
-            (api/set-shape-path-content (:content shape))))
+            (api/set-shape-path-content (path/rendered-content (:content shape)))))
 
         :bool-type
         (api/set-shape-bool-type v)
@@ -257,7 +258,7 @@
         (cond
           (or (cfh/path-shape? shape)
               (cfh/bool-shape? shape))
-          (api/set-shape-path-content v)
+          (api/set-shape-path-content (path/rendered-content v))
 
           (cfh/svg-raw-shape? shape)
           (api/set-shape-svg-raw-content (api/get-static-markup shape))

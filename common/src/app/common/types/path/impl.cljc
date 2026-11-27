@@ -264,17 +264,13 @@
   (let [offset (* index SEGMENT-U8-SIZE)
         type   (buf/read-short buffer offset)]
     (case (long type)
-      1 (let [x (normalize-coord (buf/read-float buffer (+ offset 20)))
-              y (normalize-coord (buf/read-float buffer (+ offset 24)))]
-          {:command :move-to
-           :params {:x x
-                    :y y}})
-
-      2 (let [x (normalize-coord (buf/read-float buffer (+ offset 20)))
-              y (normalize-coord (buf/read-float buffer (+ offset 24)))]
-          {:command :line-to
-           :params {:x x
-                    :y y}})
+      (1 2)
+      (let [x      (normalize-coord (buf/read-float buffer (+ offset 20)))
+            y      (normalize-coord (buf/read-float buffer (+ offset 24)))
+            radius (buf/read-float buffer (+ offset 4))]
+        {:command (if (= type 1) :move-to :line-to)
+         :params (cond-> {:x x :y y}
+                   (pos? radius) (assoc :radius (double radius)))})
 
       3 (let [c1x (normalize-coord (buf/read-float buffer (+ offset 4)))
               c1y (normalize-coord (buf/read-float buffer (+ offset 8)))
@@ -299,6 +295,10 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; TYPE: PATH-DATA
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+(defn has-corner-radii?
+  [content]
+  (boolean (some #(get-in % [:params :radius]) content)))
 
 #?(:clj
    (deftype PathData [size
@@ -332,7 +332,10 @@
 
      json/JSONWriter
      (-write [this writter options]
-       (json/-write (.toString this) writter options))
+       (json/-write (if (has-corner-radii? this)
+                      (vec this)
+                      (.toString this))
+                    writter options))
 
      clojure.lang.IHashEq
      (hasheq [this]
@@ -517,7 +520,8 @@
    [:params
     [:map
      [:x schema:safe-number]
-     [:y schema:safe-number]]]])
+     [:y schema:safe-number]
+     [:radius {:optional true} [:and schema:safe-number [:>= 0]]]]]])
 
 (def ^:private schema:close-path-segment
   [:map
@@ -529,7 +533,8 @@
    [:params
     [:map
      [:x schema:safe-number]
-     [:y schema:safe-number]]]])
+     [:y schema:safe-number]
+     [:radius {:optional true} [:and schema:safe-number [:>= 0]]]]]])
 
 (def ^:private schema:curve-to-segment
   [:map
@@ -685,19 +690,15 @@
         (let [segment (nth segments index)
               offset  (* index SEGMENT-U8-SIZE)]
           (case (get segment :command)
-            :move-to
+            (:move-to :line-to)
             (let [params (get segment :params)
                   x      (normalize-coord (get params :x))
-                  y      (normalize-coord (get params :y))]
-              (buf/write-short buffer offset 1)
-              (buf/write-float buffer (+ offset 20) x)
-              (buf/write-float buffer (+ offset 24) y))
-
-            :line-to
-            (let [params (get segment :params)
-                  x      (normalize-coord (get params :x))
-                  y      (normalize-coord (get params :y))]
-              (buf/write-short buffer offset 2)
+                  y      (normalize-coord (get params :y))
+                  radius (get params :radius 0)]
+              (buf/write-short buffer offset (if (= :move-to (get segment :command)) 1 2))
+              ;; The first control-point slot is unused by straight commands.
+              (when (pos? radius)
+                (buf/write-float buffer (+ offset 4) (normalize-coord radius)))
               (buf/write-float buffer (+ offset 20) x)
               (buf/write-float buffer (+ offset 24) y))
 

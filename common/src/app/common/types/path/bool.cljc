@@ -13,6 +13,7 @@
    [app.common.math :as mth]
    [app.common.types.color :as clr]
    [app.common.types.fills :as types.fills]
+   [app.common.types.path.corner-radius :as corner-radius]
    [app.common.types.path.helpers :as helpers]
    [app.common.types.path.segment :as segment]
    [app.common.types.path.subpath :as subpath]))
@@ -424,6 +425,7 @@
   ;; element
   (if (seq contents)
     (->> contents
+         (map corner-radius/rendered-content)
          (reduce (partial content-bool-pair bool-type))
          (vec))
     []))

@@ -7,6 +7,7 @@
 (ns common-tests.types.path-data-test
   (:require
    #?(:clj [app.common.fressian :as fres])
+   #?(:clj [clojure.data.json :as json])
    [app.common.data :as d]
    [app.common.geom.matrix :as gmt]
    [app.common.geom.point :as gpt]
@@ -2891,3 +2892,59 @@
     (t/testing "nil equals an empty content, but not a non-empty one"
       (t/is (path.segment/content-close? nil []))
       (t/is (not (path.segment/content-close? nil content))))))
+
+
+(t/deftest rounds-a-corner-without-moving-the-editable-node
+  (let [source  (path/from-string "M0,0 L10,0 L10,10")
+        edited  (path/set-node-radius source #{1} 2.5)
+        rounded (path/rendered-content edited)
+        curve   (nth rounded 2)]
+    (t/is (= #{1} (path/get-radius-node-indices source)))
+    (t/is (= {:x 10.0 :y 0.0 :radius 2.5} (:params (nth edited 1))))
+    (t/is (= [:move-to :line-to :curve-to :line-to] (mapv :command rounded)))
+    (t/is (= {:x 7.5 :y 0.0} (:params (nth rounded 1))))
+    (t/is (= {:x 10.0 :y 2.5} (select-keys (:params curve) [:x :y])))
+    (t/is (= edited (trans/decode-str (trans/encode-str edited))))
+    #?(:clj
+       (do
+         (t/is (= edited (fres/decode (fres/encode edited))))
+         (t/is (= edited (sm/decode path/schema:content
+                                    (json/read-str (json/write-str edited) :key-fn keyword)
+                                    sm/json-transformer)))))
+    (t/is (= source (path/set-node-radius edited #{1} 0)))))
+
+(t/deftest clamps-oversized-radii-without-crossing-adjacent-corners
+  (let [source (path/from-string "M0,0 L10,0 L10,10 L0,10 Z")
+        edited (path/set-node-radius source #{0 1 2 3} 50)
+        result (path/rendered-content edited)]
+    (t/is (= 4 (count (filter #(= :curve-to (:command %)) result))))
+    (t/is (= {:x 5.0 :y 0.0} (:params (first result))))
+    (t/is (= (:params (first result))
+             (select-keys (:params (nth result (- (count result) 2))) [:x :y])))
+    (t/is (= :close-path (:command (last result))))))
+
+(t/deftest repeated-closing-node-edits-the-same-corner
+  (let [source (path/from-string "M0,0 L10,0 L10,10 L0,10 L0,0")
+        edited (path/set-node-radius source #{4} 2)
+        result (path/rendered-content edited)]
+    (t/is (= #{0 1 2 3 4} (path/get-radius-node-indices source)))
+    (t/is (= 2.0 (get-in (nth edited 0) [:params :radius])))
+    (t/is (= 2.0 (get-in (nth edited 4) [:params :radius])))
+    (t/is (= 1 (count (filter #(= :curve-to (:command %)) result))))
+    (t/is (= source (path/set-node-radius edited #{0} 0)))))
+
+(t/deftest leaves-open-endpoints-curves-and-straight-joints-unchanged
+  (let [open   (path/from-string "M0,0 L10,0 L20,0 L20,10")
+        curved (path/from-string "M0,0 C5,0 10,0 10,5 L10,10")]
+    (t/is (identical? open (path/set-node-radius open #{0 1 3} 4)))
+    (t/is (identical? curved (path/set-node-radius curved #{1} 4)))
+    (t/is (identical? curved (path/rendered-content curved)))))
+
+
+(t/deftest reversing-a-path-keeps-the-radius-on-its-vertex
+  (let [source   (path/from-string "M0,0 L10,0 L10,10 L0,10")
+        edited   (path/set-node-radius source #{1} 3)
+        reversed (path/content (path.subpath/reverse-content edited))]
+    (t/is (= {:x 10.0 :y 0.0 :radius 3.0} (:params (nth reversed 2))))
+    (t/is (= 1 (count (filter #(= :curve-to (:command %))
+                              (path/rendered-content reversed)))))))

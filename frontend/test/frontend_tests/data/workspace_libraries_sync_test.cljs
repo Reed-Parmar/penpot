@@ -5,8 +5,9 @@
 ;; Copyright (c) KALEIDOS SUBSIDIARY SL
 
 (ns frontend-tests.data.workspace-libraries-sync-test
-  "Tests for marking a library as synced after `dwl/sync-file`."
+  "Tests for finding pending library updates and marking libraries as synced."
   (:require
+   [app.common.logic.libraries :as cll]
    [app.common.time :as ct]
    [app.common.types.file :as ctf]
    [app.common.uuid :as uuid]
@@ -36,6 +37,31 @@
                                           :modified-at synced-at
                                           :data (ctf/make-file-data library-id)}}}
               :on-error #(t/is false (str %))}))
+
+(t/deftest ^:async pending-library-updates-list-only-linked-libraries-with-changes
+  (let [file-id     (uuid/next)
+        changing    (uuid/next)
+        unchanged   (uuid/next)
+        unlinked    (uuid/next)
+        store       (library-store file-id changing)
+        linked      (get-in @store [:files changing])
+        state       (-> @store
+                        (assoc-in [:files unchanged] (assoc linked :id unchanged))
+                        (assoc-in [:files unlinked] (assoc linked :id unlinked :library-of (uuid/next))))]
+    (await
+     (mock/with-mocks*
+       {dwl/assets-need-sync
+        (mock/stub (fn [_ _ _] [{:asset-type :color}]))
+
+        cll/generate-sync-file-changes
+        (mock/stub (fn [_ _ _ _ _ library-id _ _ _]
+                     {:redo-changes (when (= changing library-id) [{}])}))}
+       (let [updates (await (async/->promise (dwl/get-pending-library-updates state)))
+             viewer  (await (async/->promise
+                             (dwl/get-pending-library-updates
+                              (assoc-in state [:permissions :can-edit] false))))]
+         (t/is (= [changing] (mapv :id updates)))
+         (t/is (empty? viewer)))))))
 
 (defn- ^:async sync-library
   "Syncs the library and lets the save end with `saved`, an observable for

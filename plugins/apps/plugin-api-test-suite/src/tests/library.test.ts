@@ -30,6 +30,14 @@ describe('Library', () => {
     expect(lib.tokens).toBeDefined();
   });
 
+  test('library context reports no pending updates in a fresh file', async (ctx) => {
+    const updates = await ctx.penpot.library.getPendingUpdates();
+    expect(updates).toEqual([]);
+    expect(await ctx.penpot.library.applyPendingUpdates()).toEqual({
+      status: 'no-updates',
+    });
+  });
+
   test('library context exposes connected libraries', (ctx) => {
     expect(Array.isArray(ctx.penpot.library.connected)).toBe(true);
   });

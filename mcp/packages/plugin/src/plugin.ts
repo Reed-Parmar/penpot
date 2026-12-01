@@ -1,3 +1,4 @@
+import { ApplyLibraryUpdatesTaskHandler } from "./task-handlers/ApplyLibraryUpdatesTaskHandler";
 import { ExecuteCodeTaskHandler } from "./task-handlers/ExecuteCodeTaskHandler";
 import { Task, TaskHandler } from "./TaskHandler";
 import { formatTaskError } from "./ErrorUtils";
@@ -29,7 +30,7 @@ let uiInitialized = false;
 /**
  * Registry of all available task handlers.
  */
-const taskHandlers: TaskHandler[] = [new ExecuteCodeTaskHandler()];
+const taskHandlers: TaskHandler[] = [new ExecuteCodeTaskHandler(), new ApplyLibraryUpdatesTaskHandler()];
 
 /**
  * Rollbacks of rejected changes, reported to the MCP server with the next task response.

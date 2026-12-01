@@ -120,8 +120,18 @@ export interface PluginTaskResponse<T> {
 }
 
 /**
- * Parameters for the executeCode task.
+ * Parameters for requesting or applying a library update.
  */
+export interface ApplyLibraryUpdatesTaskParams {
+    approvalId?: string;
+}
+
+export type ApplyLibraryUpdatesResult =
+    | { status: "no-updates" }
+    | { status: "awaiting-approval"; approvalId: string }
+    | { status: "applied"; libraryIds: string[] };
+
+/** Parameters for executing JavaScript code in the plugin. */
 export interface ExecuteCodeTaskParams {
     /**
      * The JavaScript code to be executed.

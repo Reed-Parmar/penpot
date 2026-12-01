@@ -19,6 +19,7 @@
    [app.common.types.typography :as ctt]
    [app.common.types.variant :as ctv]
    [app.common.uuid :as uuid]
+   [app.main.data.notifications :as ntf]
    [app.main.data.plugins :as dp]
    [app.main.data.workspace :as dw]
    [app.main.data.workspace.libraries :as dwl]
@@ -36,6 +37,7 @@
    [app.plugins.text :as text]
    [app.plugins.tokens :as tokens]
    [app.plugins.utils :as u]
+   [app.util.i18n :refer [tr]]
    [app.util.object :as obj]
    [beicon.v2.core :as rx]
    [cuerdas.core :as str]
@@ -1313,6 +1315,98 @@
                      (remove-watch st/state key)
                      (f)))))))
 
+(def ^:private library-approval-timeout 120000)
+(defonce ^:private library-update-approval (atom nil))
+
+(defn- current-library-update-approval?
+  [{:keys [file-id files]} state]
+  (and (= file-id (:current-file-id state))
+       (dm/get-in state [:permissions :can-edit])
+       ;; Sync can follow nested components into other linked libraries.
+       (identical? files (:files state))))
+
+(defn- clear-library-update-approval
+  [id restore-notice?]
+  (when-let [{:keys [timer previous-notice] :as approval} @library-update-approval]
+    (when (= id (:id approval))
+      (let [state @st/state
+            tag   (dm/get-in state [:notification :tag])]
+        (js/clearTimeout timer)
+        (reset! library-update-approval nil)
+        (st/emit! (ntf/hide :tag id))
+        (when (and restore-notice?
+                   previous-notice
+                   (or (= id tag) (nil? (:notification state)))
+                   (current-library-update-approval? approval state))
+          (st/emit! (ntf/show previous-notice)))))))
+
+(defn- get-library-update-approval
+  []
+  (when-let [{:keys [id approved expires-at] :as approval} @library-update-approval]
+    (let [state @st/state]
+      (if (and (< (js/performance.now) expires-at)
+               (current-library-update-approval? approval state)
+               (or approved (= id (dm/get-in state [:notification :tag]))))
+        approval
+        (do (clear-library-update-approval id true) nil)))))
+
+(defn- check-library-update-permissions
+  [plugin-id]
+  (when-not (and (r/check-permission plugin-id "library:read")
+                 (r/check-permission plugin-id "content:write"))
+    (throw (js/Error. "Applying library updates requires library:read and content:write permissions"))))
+
+(defn- show-library-update-approval
+  [plugin-id state libraries]
+  (if (empty? libraries)
+    #js {:status "no-updates"}
+    (let [id          (dm/str (uuid/random))
+          file-id     (:current-file-id state)
+          file        (dm/get-in state [:files file-id])
+          library-ids (mapv :id libraries)
+          approval    {:id id
+                       :plugin-id plugin-id
+                       :file-id file-id
+                       :files (:files state)
+                       :library-ids library-ids
+                       :expires-at (+ (js/performance.now) library-approval-timeout)}]
+      (check-library-update-permissions plugin-id)
+      (when-not (current-library-update-approval? approval @st/state)
+        (throw (js/Error. "The file or its library updates changed. Request approval again.")))
+      (when (get-library-update-approval)
+        (throw (js/Error. "A library update approval is already pending in this tab.")))
+      (let [notice (:notification @st/state)]
+        (when (and notice (not= :sync-dialog (:tag notice)))
+          (throw (js/Error. "Dismiss the current Penpot notification and request library update approval again.")))
+        (let [timer (js/setTimeout #(clear-library-update-approval id true) library-approval-timeout)]
+          (reset! library-update-approval (assoc approval :timer timer :previous-notice notice))))
+      (st/emit!
+       (ntf/dialog
+        :content (tr "workspace.updates.plugin-approval"
+                     (:name file)
+                     (str/join ", " (map :name libraries)))
+        :tag id
+        :accept {:label (tr "workspace.updates.update")
+                 :callback (fn []
+                             (when (= id (:id (get-library-update-approval)))
+                               (swap! library-update-approval assoc :approved true)
+                               (st/emit! (ntf/hide :tag id))))}
+        :cancel {:label (tr "labels.cancel")
+                 :callback #(clear-library-update-approval id true)}))
+      #js {:status "awaiting-approval" :approvalId id})))
+
+(defn- apply-approved-library-updates
+  [plugin-id approval-id]
+  (let [{:keys [id approved file-id library-ids] :as approval} (get-library-update-approval)]
+    (when-not (and (= approval-id id) (= plugin-id (:plugin-id approval)))
+      (throw (js/Error. "The library update approval is missing, expired, or no longer matches the file.")))
+    (if approved
+      (do
+        (clear-library-update-approval id false)
+        (dwl/apply-pending-library-updates file-id library-ids)
+        #js {:status "applied" :libraryIds (into-array (map str library-ids))})
+      #js {:status "awaiting-approval" :approvalId id})))
+
 (defn library-subcontext
   [plugin-id]
   (obj/reify {:name "PenpotLibrarySubcontext"}
@@ -1375,6 +1469,37 @@
                                          :numComponents (-> library-summary :components :count)
                                          :numTypographies (-> library-summary :typographies :count)}))
                                  (apply array))))
+                  (rx/subs! resolve reject)))))))
+
+    :getPendingUpdates
+    (fn []
+      (js/Promise.
+       (fn [resolve reject]
+         (let [state   @st/state
+               file-id (:current-file-id state)]
+           (if-not (r/check-permission plugin-id "library:read")
+             (u/reject-not-valid reject :getPendingUpdates "Plugin doesn't have 'library:read' permission")
+             (->> (dwl/get-pending-library-updates state)
+                  (rx/subs! (fn [libraries]
+                              (if (= file-id (:current-file-id @st/state))
+                                (resolve
+                                 (into-array
+                                  (map (fn [{:keys [id name]}]
+                                         #js {:id (dm/str id) :name name})
+                                       libraries)))
+                                (u/reject-not-valid reject :getPendingUpdates "The open file changed")))
+                            reject)))))))
+
+    :applyPendingUpdates
+    (fn [approval-id]
+      (js/Promise.
+       (fn [resolve reject]
+         (check-library-update-permissions plugin-id)
+         (if (some? approval-id)
+           (resolve (apply-approved-library-updates plugin-id approval-id))
+           (let [state @st/state]
+             (->> (dwl/get-pending-library-updates state)
+                  (rx/map #(show-library-update-approval plugin-id state %))
                   (rx/subs! resolve reject)))))))
 
     :connectLibrary

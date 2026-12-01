@@ -10024,6 +10024,10 @@ msgstr "Dismiss"
 msgid "workspace.updates.more-info"
 msgstr "More info"
 
+#: src/app/plugins/library.cljs
+msgid "workspace.updates.plugin-approval"
+msgstr "Allow this plugin to update %s from these libraries: %s?"
+
 #: src/app/main/data/workspace/libraries.cljs:1496
 msgid "workspace.updates.there-are-updates"
 msgstr "There are updates in shared libraries"

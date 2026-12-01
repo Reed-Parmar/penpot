@@ -1539,76 +1539,74 @@
        (when (> (:modified-at library) sync-date)
          (ctf/used-assets-changed-since file-data library sync-date))))))
 
+(defn get-pending-library-updates
+  "Return the linked libraries with updates that would change the open file."
+  [state]
+  (let [file-id      (:current-file-id state)
+        file         (dsh/lookup-file state file-id)
+        file-data    (get file :data)
+        ignore-until (get file :ignore-sync-until)
+        candidates   (->> (vals (get state :files))
+                          (filter #(= (:library-of %) file-id))
+                          (filter #(seq (assets-need-sync % file-data ignore-until))))]
+    (if-not (and file-data (dm/get-in state [:permissions :can-edit]) (seq candidates))
+      (rx/of [])
+      ;; Defer the dry run to keep large libraries from blocking the UI.
+      (->> (rx/timer 0)
+           (rx/map (fn [_]
+                     (let [libraries (dsh/lookup-libraries state)]
+                       (into []
+                             (filter (fn [library]
+                                       (seq (:redo-changes
+                                             (cll/generate-sync-file-changes
+                                              (pcb/empty-changes)
+                                              nil
+                                              nil
+                                              file-id
+                                              nil
+                                              (:id library)
+                                              libraries
+                                              file-id
+                                              true)))))
+                             candidates))))))))
+
+(defn apply-pending-library-updates
+  "Queue library syncs and propagate the consuming file's token values."
+  [file-id library-ids]
+  (apply st/emit! (map #(sync-file file-id %) library-ids))
+  (st/emit! (dwtp/propagate-workspace-tokens)))
+
 (defn notify-sync-file
-  "Notify the user that there are updates in the libraries used by the
-   current file, and ask if he wants to update them now."
+  "Notify the user that there are updates in the libraries used by
+   the current file, and ask if he wants to update them now."
   []
   (ptk/reify ::notify-sync-file
     ptk/WatchEvent
     (watch [_ state _]
-      (let [file-id      (:current-file-id state)
-            file         (dsh/lookup-file state file-id)
-            file-data    (get file :data)
-            ignore-until (get file :ignore-sync-until)
-            permissions  (:permissions state)
+      (let [file-id (:current-file-id state)]
+        (->> (get-pending-library-updates state)
+             (rx/filter seq)
+             (rx/map (fn [libraries-with-changes]
+                       (let [do-more-info
+                             #(modal/show! :libraries-dialog {:starting-tab "updates" :file-id file-id})
 
-            libraries-need-sync
-            (->> (vals (get state :files))
-                 (filter #(= (:library-of %) file-id))
-                 (filter #(seq (assets-need-sync % file-data ignore-until))))]
+                             do-update
+                             #(do (apply-pending-library-updates
+                                   file-id (mapv :id libraries-with-changes))
+                                  (st/emit! (ntf/hide)))
 
-        (if-not (and (:can-edit permissions)
-                     (seq libraries-need-sync))
-          ;; Fast path: no libraries need sync based on timestamps
-          (rx/empty)
-
-          ;; Defer the expensive change generation check to avoid blocking the UI.
-          ;; For files with many libraries, this prevents stuttering/freezing.
-          (->> (rx/timer 0)
-               (rx/map (fn [_]
-                         ;; This runs asynchronously on the next tick.
-                         ;; Filter libraries to only those that would produce actual sync changes.
-                         (let [libraries (dsh/lookup-libraries state)]
-                           (filter (fn [library]
-                                     (seq (:redo-changes
-                                           (cll/generate-sync-file-changes
-                                            (pcb/empty-changes)
-                                            nil
-                                            nil
-                                            file-id
-                                            nil
-                                            (:id library)
-                                            libraries
-                                            file-id
-                                            true))))
-                                   libraries-need-sync))))
-               (rx/filter seq)
-               (rx/map (fn [libraries-with-changes]
-                         (let [do-more-info
-                               #(modal/show! :libraries-dialog {:starting-tab "updates" :file-id file-id})
-
-                               do-update
-                               #(do (apply st/emit! (map (fn [library]
-                                                           (sync-file file-id (:id library)))
-                                                         libraries-with-changes))
-                                    ;; Launch a local tokens propagation, so that the copies have the token values
-                                    ;; with the local tokens status, not the one coming from the external library.
-                                    (st/emit! (dwtp/propagate-workspace-tokens))
-                                    (st/emit! (ntf/hide)))
-
-                               do-dismiss
-                               #(st/emit! ignore-sync (ntf/hide))]
-
-                           (ntf/dialog
-                            :content (tr "workspace.updates.there-are-updates")
-                            :controls :inline-actions
-                            :links   [{:label (tr "workspace.updates.more-info")
-                                       :callback do-more-info}]
-                            :cancel {:label (tr "workspace.updates.dismiss")
-                                     :callback do-dismiss}
-                            :accept {:label (tr "workspace.updates.update")
-                                     :callback do-update}
-                            :tag :sync-dialog))))))))))
+                             do-dismiss
+                             #(st/emit! ignore-sync (ntf/hide))]
+                         (ntf/dialog
+                          :content (tr "workspace.updates.there-are-updates")
+                          :controls :inline-actions
+                          :links   [{:label (tr "workspace.updates.more-info")
+                                     :callback do-more-info}]
+                          :cancel {:label (tr "workspace.updates.dismiss")
+                                   :callback do-dismiss}
+                          :accept {:label (tr "workspace.updates.update")
+                                   :callback do-update}
+                          :tag :sync-dialog)))))))))
 
 (defn touch-component
   "Update the modified-at attribute of the component to now"

@@ -5,6 +5,10 @@ import type { RollbackLog } from "./RollbackLog";
  */
 export class Task<TParams = any> {
     public isResponseSent: boolean = false;
+    public requestId: string;
+    public taskType: string;
+    public params: TParams;
+    private readonly rollbackLog?: RollbackLog;
 
     /**
      * @param requestId Unique identifier for the task request
@@ -12,12 +16,12 @@ export class Task<TParams = any> {
      * @param params Task parameters/arguments
      * @param rollbackLog Log whose pending rollbacks the response carries, if any
      */
-    constructor(
-        public requestId: string,
-        public taskType: string,
-        public params: TParams,
-        private readonly rollbackLog?: RollbackLog
-    ) {}
+    constructor(requestId: string, taskType: string, params: TParams, rollbackLog?: RollbackLog) {
+        this.requestId = requestId;
+        this.taskType = taskType;
+        this.params = params;
+        this.rollbackLog = rollbackLog;
+    }
 
     /**
      * Sends a task response back to the MCP server.

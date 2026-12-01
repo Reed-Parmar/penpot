@@ -10127,6 +10127,10 @@ msgstr "Ignorar"
 msgid "workspace.updates.more-info"
 msgstr "Más información"
 
+#: src/app/plugins/library.cljs
+msgid "workspace.updates.plugin-approval"
+msgstr "¿Permitir que este plugin actualice %s desde estas bibliotecas: %s?"
+
 #: src/app/main/data/workspace/libraries.cljs:1496
 msgid "workspace.updates.there-are-updates"
 msgstr "Hay actualizaciones en bibliotecas compartidas"

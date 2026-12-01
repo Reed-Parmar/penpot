@@ -15,6 +15,7 @@
    [app.common.types.component :as ctk]
    [app.common.uuid :as uuid]
    [app.main.data.event :as ev]
+   [app.main.data.notifications :as ntf]
    [app.main.data.workspace.libraries :as dwl]
    [app.main.data.workspace.texts :as dwt]
    [app.main.data.workspace.variants :as dwv]
@@ -36,6 +37,93 @@
    [potok.v2.core :as ptk]))
 
 (def ^:private plugin-id "00000000-0000-0000-0000-000000000000")
+
+(defn- ^:async with-pending-library-updates
+  [check]
+  (let [file-id    (uuid/next)
+        library-id (uuid/next)
+        dependency (uuid/next)
+        linked     {:id library-id :name "Shared library" :library-of file-id :revn 1}
+        store      (ptk/store {:state {:current-file-id file-id
+                                       :permissions {:can-edit true}
+                                       :files {file-id {:id file-id :name "Consuming file" :data {:id file-id}}
+                                               library-id linked
+                                               dependency {:id dependency :library-of file-id :revn 1}}}})
+        syncs      (atom [])
+        context    (library/library-subcontext plugin-id)]
+    (await
+     (mock/with-mocks*
+       {st/state store
+        st/emit! (mock/stub (fn [& events] (apply ptk/emit! store events)))
+        dwl/get-pending-library-updates (mock/stub (fn [_] (rx/of [linked])))
+        dwl/apply-pending-library-updates (mock/stub (fn [file libraries]
+                                                     (swap! syncs conj [file libraries])))}
+       (await (check {:context context
+                      :store store
+                      :file-id file-id
+                      :library-id library-id
+                      :dependency dependency
+                      :syncs syncs}))))))
+
+(defn- ^:async request-library-update
+  [^js context store]
+  (let [request (await (.applyPendingUpdates context))
+        id      (.-approvalId request)]
+    (t/is (= "awaiting-approval" (.-status request)))
+    (await (async/wait-for-store store #(= id (get-in % [:notification :tag]))
+                                 "approval prompt is visible"))
+    id))
+
+(defn- ^:async rejected-approval?
+  [^js context id]
+  (try
+    (await (.applyPendingUpdates context id))
+    false
+    (catch :default _
+      true)))
+
+(t/deftest ^:async library-updates-require-user-approval-and-apply-once
+  (await
+   (with-pending-library-updates
+     (^:async fn [{:keys [^js context store file-id library-id syncs]}]
+       (let [id      (await (request-library-update context store))
+             waiting (await (.applyPendingUpdates context id))]
+         (t/is (= "awaiting-approval" (.-status waiting)))
+         (t/is (empty? @syncs))
+         ((get-in @store [:notification :accept :callback]))
+         (let [applied (await (.applyPendingUpdates context id))]
+           (t/is (= "applied" (.-status applied)))
+           (t/is (= [[file-id [library-id]]] @syncs)))
+         (t/is (await (rejected-approval? context id)))
+         (t/is (= 1 (count @syncs))))))))
+
+(t/deftest ^:async library-update-approval-cannot-apply-different-revisions
+  (doseq [changed-library [:library-id :dependency]]
+    (await
+     (with-pending-library-updates
+       (^:async fn [{:keys [context store syncs] :as fixture}]
+         (let [library-id (get fixture changed-library)
+               id         (await (request-library-update context store))]
+           ((get-in @store [:notification :accept :callback]))
+           (ptk/emit! store #(assoc-in % [:files library-id :revn] 2))
+           (await (async/wait-for-store store #(= 2 (get-in % [:files library-id :revn]))
+                                        "library revision changed"))
+           (t/is (await (rejected-approval? context id)))
+           (t/is (empty? @syncs))))))))
+
+(t/deftest ^:async a-declined-library-update-cannot-be-applied
+  (await
+   (with-pending-library-updates
+     (^:async fn [{:keys [context store syncs]}]
+       (ptk/emit! store (ntf/dialog :content "Updates available" :tag :sync-dialog))
+       (await (async/wait-for-store store #(= :sync-dialog (get-in % [:notification :tag]))
+                                    "standard update notice is visible"))
+       (let [id (await (request-library-update context store))]
+         ((get-in @store [:notification :cancel :callback]))
+         (t/is (await (rejected-approval? context id)))
+         (t/is (empty? @syncs))
+         (await (async/wait-for-store store #(= :sync-dialog (get-in % [:notification :tag]))
+                                      "declining restores the standard update notice")))))))
 
 (defn- file-with-component
   []

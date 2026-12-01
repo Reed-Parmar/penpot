@@ -37,36 +37,39 @@
      :repeated (when repeat-close? (peek entries))
      :close-command (when explicit-close? (second (peek subpath)))}))
 
-(defn- get-corner
-  [{:keys [vertices closed repeated]} index]
+(defn- get-line-neighbors
+  [{:keys [vertices closed]} index]
   (let [size (count vertices)]
     (when (and (>= size 3)
                (or closed (< 0 index (dec size))))
-      (let [[node-index segment] (nth vertices index)
-            [_ previous]         (nth vertices (mod (dec index) size))
-            [_ following]        (nth vertices (mod (inc index) size))
-            incoming-line?       (or (zero? index)
-                                     (= :line-to (:command segment)))
-            outgoing-line?       (or (= :line-to (:command following))
-                                     (and closed (= index (dec size))))]
-        (when (and incoming-line? outgoing-line?)
-          (let [point    (helpers/segment->point segment)
-                before   (gpt/subtract (helpers/segment->point previous) point)
-                after    (gpt/subtract (helpers/segment->point following) point)
-                before-l (gpt/length before)
-                after-l  (gpt/length after)]
-            (when (and (pos? before-l) (pos? after-l))
-              (let [in  (gpt/scale before (/ 1.0 before-l))
-                    out (gpt/scale after (/ 1.0 after-l))
-                    dot (gpt/dot in out)]
-                (when (< -0.999999 dot 0.999999)
-                  {:index node-index
-                   :alias (when (zero? index) (first repeated))
-                   :point point
-                   :incoming in
-                   :outgoing out
-                   :limit (/ (min before-l after-l) 2.0)
-                   :angle (mth/acos dot)})))))))))
+      (let [[_ segment]   (nth vertices index)
+            [_ previous]  (nth vertices (mod (dec index) size))
+            [_ following] (nth vertices (mod (inc index) size))]
+        (when (and (or (zero? index) (= :line-to (:command segment)))
+                   (or (= :line-to (:command following))
+                       (and closed (= index (dec size)))))
+          (mapv helpers/segment->point [previous segment following]))))))
+
+(defn- get-corner
+  [{:keys [vertices repeated] :as path} index]
+  (when-let [[previous point following] (get-line-neighbors path index)]
+    (let [before   (gpt/subtract previous point)
+          after    (gpt/subtract following point)
+          before-l (gpt/length before)
+          after-l  (gpt/length after)]
+      (when (and (pos? before-l) (pos? after-l))
+        (let [in  (gpt/scale before (/ 1.0 before-l))
+              out (gpt/scale after (/ 1.0 after-l))
+              dot (gpt/dot in out)]
+          (when (< -0.999999 dot 0.999999)
+            {:index (first (nth vertices index))
+             :alias (when (zero? index) (first repeated))
+             :point point
+             :incoming in
+             :outgoing out
+             :incoming-length before-l
+             :outgoing-length after-l
+             :angle (mth/acos dot)}))))))
 
 (defn- get-corners
   [content]
@@ -105,12 +108,33 @@
         content))
     content))
 
+(defn- remove-straight-joints
+  [{:keys [vertices repeated] :as path}]
+  ;; A node inserted halfway along an edge does not shorten the edge for rounding.
+  (let [remaining
+        (into []
+              (keep-indexed
+               (fn [i entry]
+                 (if-let [[previous point following] (get-line-neighbors path i)]
+                   (let [before (gpt/subtract point previous)
+                         after  (gpt/subtract following point)]
+                     (when-not (and (pos? (gpt/dot before after))
+                                    (mth/almost-zero? (gpt/point-line-distance point previous following)))
+                       entry))
+                   entry)))
+              vertices)]
+    (if (and (seq remaining)
+             (not= (ffirst vertices) (ffirst remaining)))
+      (let [[index segment] (first remaining)
+            point           (helpers/segment->point segment)]
+        (assoc path
+               :vertices (assoc remaining 0 [index (assoc segment :command :move-to)])
+               :repeated (when repeated [(first repeated) (helpers/make-line-to point)])))
+      (assoc path :vertices remaining))))
+
 (defn- get-arc
-  [{:keys [point incoming outgoing limit angle]} radius]
-  (let [half-angle   (/ angle 2.0)
-        tan-half     (mth/tan half-angle)
-        distance     (min limit (/ radius tan-half))
-        radius       (* distance tan-half)
+  [{:keys [point incoming outgoing angle]} distance]
+  (let [radius       (* distance (mth/tan (/ angle 2.0)))
         handle       (* (/ 4.0 3.0) (mth/tan (/ (- mth/PI angle) 4.0)) radius)
         start        (gpt/add point (gpt/scale incoming distance))
         end          (gpt/add point (gpt/scale outgoing distance))
@@ -118,18 +142,38 @@
         end-handle   (gpt/subtract end (gpt/scale outgoing handle))]
     [start end (helpers/make-curve-to end start-handle end-handle)]))
 
+(defn- get-edge-limit
+  [length neighbor]
+  (- length (min (/ length 2.0) (:distance neighbor 0))))
+
 (defn- round-subpath
   [subpath]
-  (let [{:keys [vertices repeated close-command] :as path} (get-vertices subpath)
+  (let [{:keys [vertices repeated close-command] :as path}
+        (remove-straight-joints (get-vertices subpath))
+
+        corners
+        (into {}
+              (keep-indexed
+               (fn [i [_ segment]]
+                 (let [radius (or (get-in segment [:params :radius])
+                                  (when (zero? i) (get-in (second repeated) [:params :radius])))]
+                   (when (and (some? radius) (pos? radius))
+                     (when-let [{:keys [angle incoming-length outgoing-length] :as corner} (get-corner path i)]
+                       [i (assoc corner :distance (min incoming-length
+                                                       outgoing-length
+                                                       (/ radius (mth/tan (/ angle 2.0)))))])))))
+              vertices)
+
+        size (count vertices)
         arcs (into {}
-                   (keep-indexed
-                    (fn [i [_ segment]]
-                      (let [radius (or (get-in segment [:params :radius])
-                                       (when (zero? i) (get-in (second repeated) [:params :radius])))]
-                        (when (and (some? radius) (pos? radius))
-                          (when-let [corner (get-corner path i)]
-                            [i (get-arc corner radius)])))))
-                   vertices)]
+                   (map (fn [[i {:keys [distance incoming-length outgoing-length] :as corner}]]
+                          (let [previous (get corners (mod (dec i) size))
+                                next     (get corners (mod (inc i) size))
+                                distance (min distance
+                                              (get-edge-limit incoming-length previous)
+                                              (get-edge-limit outgoing-length next))]
+                            [i (get-arc corner distance)])))
+                   corners)]
     (if (empty? arcs)
       (mapv second subpath)
       (let [[first-start first-end first-curve] (get arcs 0)

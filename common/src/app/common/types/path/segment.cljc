@@ -741,13 +741,15 @@
   (or (restore-split-curve chain)
       (let [start   (:start (first chain))
             end     (:end (peek chain))
+            radius  (get-in (peek chain) [:segment :params :radius])
             samples (chain-samples chain)
             tan1    (chain-tangent (first chain) true start (rest samples))
             tan2    (chain-tangent (peek chain) false end (rest (rseq samples)))]
         (if (or (flat-chain? start end samples)
                 (nil? tan1)
                 (nil? tan2))
-          (helpers/make-line-to end)
+          (cond-> (helpers/make-line-to end)
+            (some? radius) (assoc-in [:params :radius] radius))
           (let [[h1 h2] (fit/fit-cubic samples tan1 tan2)]
             (helpers/make-curve-to end h1 h2))))))
 

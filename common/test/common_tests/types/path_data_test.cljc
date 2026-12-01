@@ -12,6 +12,7 @@
    [app.common.geom.matrix :as gmt]
    [app.common.geom.point :as gpt]
    [app.common.geom.rect :as grc]
+   [app.common.geom.shapes.intersect :as gsi]
    [app.common.math :as mth]
    [app.common.pprint :as pp]
    [app.common.schema :as sm]
@@ -1824,6 +1825,14 @@
     (t/is (= [:move-to :line-to] (mapv :command result)))
     (t/is (= {:x 20.0 :y 0.0} (:params (second result))))))
 
+(t/deftest segment-remove-nodes-collinear-keeps-surviving-corner-radius
+  (let [source   (path/from-string "M0,0 L5,0 L10,0 L10,10 L0,10 Z")
+        rounded  (path/set-node-radius source #{2} 2)
+        expected (path/from-string "M0,0 L10,0 L10,10 L0,10 Z")
+        removed  (path.helpers/segment->point (nth rounded 1))
+        result   (path/content (path/remove-nodes rounded #{removed}))]
+    (t/is (= (path/set-node-radius expected #{1} 2) result))))
+
 (t/deftest segment-remove-nodes-corner-fits-curve
   ;; Removing a slanted corner keeps both endpoint tangents.
   (let [content [{:command :move-to :params {:x 0.0 :y 0.0}}
@@ -2922,6 +2931,53 @@
     (t/is (= (:params (first result))
              (select-keys (:params (nth result (- (count result) 2))) [:x :y])))
     (t/is (= :close-path (:command (last result))))))
+
+(t/deftest a-lone-rounded-corner-can-use-the-whole-edge
+  (let [source (path/from-string "M0,0 L10,0 L10,10 L0,10 Z")
+        edited (path/set-node-radius source #{1} 8)
+        result (path/rendered-content edited)]
+    (t/is (mth/close? 2 (get-in (nth result 1) [:params :x])))
+    (t/is (mth/close? 8 (get-in (nth result 2) [:params :y])))))
+
+(t/deftest adjacent-radii-share-the-edge-without-shrinking-a-small-corner
+  (let [source (path/from-string "M0,0 L10,0 L10,10 L0,10 Z")
+        edited (-> source
+                   (path/set-node-radius #{1} 9.5)
+                   (path/set-node-radius #{2} 1))
+        result (path/rendered-content edited)]
+    (t/is (mth/close? 9 (get-in (nth result 2) [:params :y])))
+    (t/is (mth/close? 9 (get-in (nth result 3) [:params :y])))
+    (t/is (mth/close? 9 (get-in (nth result 4) [:params :x])))))
+
+(t/deftest splitting-a-straight-edge-preserves-the-rounded-contour
+  (let [source  (path/from-string "M0,0 L10,0 L10,10 L0,10 Z")
+        edited  (path/set-node-radius source #{1} 8)
+        edge    (into #{} (map path.helpers/segment->point) (take 2 edited))
+        split   (path/content (path/split-segments edited edge 0.5))
+        rounded (path/rendered-content edited)]
+    (t/is (= {:x 5.0 :y 0.0} (:params (nth split 1))))
+    (t/is (path.segment/content-close? rounded (path/rendered-content split)))))
+
+(t/deftest a-straight-edge-can-span-the-start-of-a-closed-path
+  (doseq [content ["M5,0 L10,0 L10,10 L0,10 L0,0 Z"
+                   "M5,0 L10,0 L10,10 L0,10 L0,0 L5,0"]]
+    (let [source  (path/from-string content)
+          edited  (path/set-node-radius source #{1} 8)
+          result  (path/rendered-content edited)
+          closing (last (remove #(= :close-path (:command %)) result))]
+      (t/is (= {:x 5.0 :y 0.0} (:params (first edited))))
+      (t/is (mth/close? 10 (get-in (first result) [:params :x])))
+      (t/is (mth/close? 8 (get-in (first result) [:params :y])))
+      (t/is (= :curve-to (:command closing)))
+      (t/is (= (:params (first result)) (select-keys (:params closing) [:x :y]))))))
+
+(t/deftest selection-tests-the-rendered-rounded-contour
+  (let [source (path/from-string "M0,0 L100,0 L100,100 L0,100 Z")
+        shape  {:content (path/set-node-radius source #{0} 30)}]
+    (t/is (gsi/overlaps-path? {:content source} (grc/make-rect 4 4 1 1) true))
+    (t/is (not (gsi/overlaps-path? shape (grc/make-rect 4 4 1 1) true)))
+    (t/is (gsi/overlaps-path? shape (grc/make-rect 8 8 2 2) false))
+    (t/is (gsi/overlaps-path? shape (grc/make-rect 20 20 1 1) true))))
 
 (t/deftest repeated-closing-node-edits-the-same-corner
   (let [source (path/from-string "M0,0 L10,0 L10,10 L0,10 L0,0")

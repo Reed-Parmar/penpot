@@ -3291,17 +3291,25 @@ export type LibraryContext = {
   /**
    * Requests approval to apply pending library updates in the open file.
    * Call with the returned approval ID after the user accepts the Penpot prompt.
-   * The approval expires after two minutes and can be used once for that set of updates.
+   * The default scope is `once`, for the pending set of updates in the open file.
+   * The MCP plugin can request `session` scope before updates exist. This lets the
+   * workflow reuse its approval ID across files in the same connected tab.
+   * The prompt expires after two minutes. Session approval lasts until the
+   * workflow revokes it, the tab disconnects, or the user revokes it in the MCP menu.
    * Requires `library:read` and `content:write`. The call rejects an invalid or stale approval.
    * Call `penpot.waitForSave()` to wait for the applied changes to be saved.
    */
   applyPendingUpdates(
     approvalId?: string,
+    scope?: 'once' | 'session',
   ): Promise<
-    | { status: 'no-updates' }
+    | { status: 'no-updates'; scope?: 'session' }
     | { status: 'awaiting-approval'; approvalId: string }
-    | { status: 'applied'; libraryIds: string[] }
+    | { status: 'applied'; libraryIds: string[]; scope?: 'session' }
   >;
+
+  /** Revokes a pending or approved library update permission by its approval ID. */
+  revokeUpdateApproval(approvalId: string): void;
 
   /**
    * Connects to a specific library identified by its ID.

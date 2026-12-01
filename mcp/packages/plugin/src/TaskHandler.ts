@@ -70,7 +70,7 @@ export class Task<TParams = any> {
             }
             return;
         }
-        console.log("Sent task response:", response);
+        console.log("Sent task response:", this.requestId, success);
         this.isResponseSent = true;
         this.rollbackLog?.acknowledge(rollbacks.length);
     }

@@ -9,6 +9,7 @@ import { shouldReconnectAfterClose } from "./ReconnectPolicy.ts";
 import { SessionId } from "./SessionId.ts";
 import { SessionIdDisplay } from "./SessionIdDisplay.ts";
 import * as VersionCompatibility from "./VersionCompatibility.ts";
+import { ApplyLibraryUpdatesTaskHandler } from "./task-handlers/ApplyLibraryUpdatesTaskHandler.ts";
 
 /** Compiles the actual plugin entry point for a simulated browser boundary. */
 function compile(name: string) {
@@ -26,6 +27,7 @@ function compiledModule(name: string) {
 
 /** Resolves the imports of `plugin.ts`, stubbing the code execution handler and the rollback log. */
 function pluginRequire(name: string) {
+    if (name === "./task-handlers/ApplyLibraryUpdatesTaskHandler") return { ApplyLibraryUpdatesTaskHandler };
     if (name === "./task-handlers/ExecuteCodeTaskHandler") return { ExecuteCodeTaskHandler: class {} };
     if (name === "./TaskHandler") return compiledModule("TaskHandler.ts");
     if (name === "./ErrorUtils") return ErrorUtils;

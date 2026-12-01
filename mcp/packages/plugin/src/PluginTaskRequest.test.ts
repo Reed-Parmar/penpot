@@ -5,6 +5,7 @@ import { createContext, runInContext, type Context } from "node:vm";
 import ts from "typescript";
 import * as ErrorUtils from "./ErrorUtils.ts";
 import * as VersionCompatibility from "./VersionCompatibility.ts";
+import { ApplyLibraryUpdatesTaskHandler } from "./task-handlers/ApplyLibraryUpdatesTaskHandler.ts";
 
 /** Compiles a plugin source file for a simulated plugin context. */
 function compile(name: string) {
@@ -63,6 +64,7 @@ function pluginWithPendingTask(outcome: "success" | "failure") {
     });
     const taskModule = compiledModule("TaskHandler.ts", context);
     context.require = (name: string) => {
+        if (name === "./task-handlers/ApplyLibraryUpdatesTaskHandler") return { ApplyLibraryUpdatesTaskHandler };
         if (name === "./task-handlers/ExecuteCodeTaskHandler") {
             return {
                 ExecuteCodeTaskHandler: class {

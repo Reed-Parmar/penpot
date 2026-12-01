@@ -124,12 +124,15 @@ export interface PluginTaskResponse<T> {
  */
 export interface ApplyLibraryUpdatesTaskParams {
     approvalId?: string;
+    scope?: "once" | "session";
+    revoke?: boolean;
 }
 
 export type ApplyLibraryUpdatesResult =
-    | { status: "no-updates" }
+    | { status: "no-updates"; scope?: "session" }
+    | { status: "revoked" }
     | { status: "awaiting-approval"; approvalId: string }
-    | { status: "applied"; libraryIds: string[] };
+    | { status: "applied"; libraryIds: string[]; scope?: "session" };
 
 /** Parameters for executing JavaScript code in the plugin. */
 export interface ExecuteCodeTaskParams {

@@ -9,7 +9,16 @@ export class ApplyLibraryUpdatesTaskHandler extends TaskHandler<ApplyLibraryUpda
         if (typeof penpot.library.applyPendingUpdates !== "function") {
             throw new Error("The connected Penpot build does not support library update approvals.");
         }
-        const result = await penpot.library.applyPendingUpdates(task.params.approvalId);
+        const { approvalId, scope, revoke } = task.params;
+        if (revoke) {
+            if (!approvalId || typeof penpot.library.revokeUpdateApproval !== "function") {
+                throw new Error("Revoking an approval requires its ID and a Penpot build that supports revocation.");
+            }
+            penpot.library.revokeUpdateApproval(approvalId);
+            task.sendSuccess({ status: "revoked" });
+            return;
+        }
+        const result = await penpot.library.applyPendingUpdates(approvalId, scope);
         if (result.status === "applied") {
             await penpot.waitForSave();
         }

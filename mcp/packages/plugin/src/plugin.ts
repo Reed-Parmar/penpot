@@ -178,7 +178,7 @@ function isPluginClosed(): boolean {
  * @param request - The task request containing ID, task type and parameters
  */
 async function handlePluginTaskRequest(request: { id: string; task: string; params: any }): Promise<void> {
-    console.log("Executing plugin task:", request.task, request.params);
+    console.log("Executing plugin task:", request.task, request.id);
     const task = new Task(request.id, request.task, request.params, rollbackLog);
 
     // Find the appropriate handler
@@ -196,7 +196,7 @@ async function handlePluginTaskRequest(request: { id: string; task: string; para
                 task.sendSuccess("Task completed without a specific response.");
             }
 
-            console.log("Task handled successfully:", task);
+            console.log("Task handled successfully:", request.task, request.id);
         } catch (error) {
             if (isPluginClosed()) {
                 // no way to answer: the MCP server fails the task when the plugin connection closes

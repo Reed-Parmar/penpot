@@ -8,22 +8,32 @@ afterEach(() => {
     Reflect.deleteProperty(globalThis, "penpot");
 });
 
-function setup(result: ApplyLibraryUpdatesResult, save: () => Promise<void>, approvalId?: string) {
+function setup(
+    result: ApplyLibraryUpdatesResult,
+    save: () => Promise<void>,
+    params: ApplyLibraryUpdatesTaskParams = {}
+) {
     let sent: ApplyLibraryUpdatesResult | undefined;
     Object.defineProperty(globalThis, "penpot", {
         configurable: true,
         value: {
             library: {
-                async applyPendingUpdates(id?: string) {
-                    assert.equal(id, approvalId);
+                async applyPendingUpdates(id?: string, scope?: ApplyLibraryUpdatesTaskParams["scope"]) {
+                    assert.equal(params.revoke, undefined);
+                    assert.equal(id, params.approvalId);
+                    assert.equal(scope, params.scope);
                     return result;
+                },
+                revokeUpdateApproval(id: string) {
+                    assert.equal(params.revoke, true);
+                    assert.equal(id, params.approvalId);
                 },
             },
             waitForSave: save,
         },
     });
     const task = {
-        params: { approvalId },
+        params,
         sendSuccess(value: ApplyLibraryUpdatesResult) {
             sent = value;
         },
@@ -50,7 +60,7 @@ test("waits for the save before reporting applied updates", async () => {
             assert.equal(sent(), undefined);
             saved = true;
         },
-        "approval"
+        { approvalId: "approval" }
     );
     await run();
     assert.equal(saved, true);
@@ -63,8 +73,27 @@ test("does not report success when the save fails", async () => {
         async () => {
             throw new Error("save failed");
         },
-        "approval"
+        { approvalId: "approval" }
     );
     await assert.rejects(run(), /save failed/);
     assert.equal(sent(), undefined);
+});
+
+test("requests session approval up front without waiting for a save", async () => {
+    const expected = { status: "awaiting-approval", approvalId: "approval" } as const;
+    const { run, sent } = setup(expected, async () => assert.fail("Requesting approval does not edit a file"), {
+        scope: "session",
+    });
+    await run();
+    assert.deepEqual(sent(), expected);
+});
+
+test("revokes approval without applying updates or waiting for a save", async () => {
+    const expected = { status: "revoked" } as const;
+    const { run, sent } = setup(expected, async () => assert.fail("Revoking approval does not edit a file"), {
+        approvalId: "approval",
+        revoke: true,
+    });
+    await run();
+    assert.deepEqual(sent(), expected);
 });

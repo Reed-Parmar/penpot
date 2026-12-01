@@ -1,4 +1,4 @@
-import { expect } from '../framework/expect';
+import { expect, expectReject } from '../framework/expect';
 import { describe, test } from '../framework/registry';
 import type { Board, Text } from '@penpot/plugin-types';
 import type { TestContext } from '../framework/types';
@@ -36,6 +36,20 @@ describe('Library', () => {
     expect(await ctx.penpot.library.applyPendingUpdates()).toEqual({
       status: 'no-updates',
     });
+  });
+
+  test('regular plugins cannot request an MCP workflow approval', async (ctx) => {
+    await expectReject(() =>
+      ctx.penpot.library.applyPendingUpdates(undefined, 'session'),
+    );
+  });
+
+  test('revoking a library update approval requires a valid approval ID', (ctx) => {
+    expect(() =>
+      ctx.penpot.library.revokeUpdateApproval(
+        '00000000-0000-0000-0000-000000000000',
+      ),
+    ).toThrow();
   });
 
   test('library context exposes connected libraries', (ctx) => {

@@ -311,6 +311,7 @@
       "connected",
       "getPendingUpdates",
       "local",
+      "revokeUpdateApproval",
       "tokensSource"
     ],
     "LibraryElement": ["id", "libraryId", "name", "path"],
@@ -5462,6 +5463,12 @@
         "array": true
       },
       "applyPendingUpdates": {
+        "decl": "LibraryContext",
+        "kind": "method",
+        "type": null,
+        "array": false
+      },
+      "revokeUpdateApproval": {
         "decl": "LibraryContext",
         "kind": "method",
         "type": null,

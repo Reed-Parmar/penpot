@@ -87,10 +87,10 @@
 
 (defn- ^:async request-library-update
   [^js context store & [scope]]
-  (let [request (await (.applyPendingUpdates context nil scope))
+  (let [^js request (await (.applyPendingUpdates context nil scope))
         id      (.-approvalId request)]
     (t/is (= "awaiting-approval" (.-status request)))
-    (await (async/wait-for-store store #(= id (get-in % [:notification :tag]))
+    (await (async/wait-for-store store #(= id (get-in @store [:notification :tag]))
                                  "approval prompt is visible"))
     id))
 
@@ -126,7 +126,7 @@
                id         (await (request-library-update context store))]
            ((get-in @store [:notification :accept :callback]))
            (ptk/emit! store #(assoc-in % [:files library-id :revn] 2))
-           (await (async/wait-for-store store #(= 2 (get-in % [:files library-id :revn]))
+           (await (async/wait-for-store store #(= 2 (get-in @store [:files library-id :revn]))
                                         "library revision changed"))
            (t/is (await (rejected-approval? context id)))
            (t/is (empty? @syncs))))))))
@@ -136,13 +136,13 @@
    (with-pending-library-updates
      (^:async fn [{:keys [context store syncs]}]
        (ptk/emit! store (ntf/dialog :content "Updates available" :tag :sync-dialog))
-       (await (async/wait-for-store store #(= :sync-dialog (get-in % [:notification :tag]))
+       (await (async/wait-for-store store #(= :sync-dialog (get-in @store [:notification :tag]))
                                     "standard update notice is visible"))
        (let [id (await (request-library-update context store))]
          ((get-in @store [:notification :cancel :callback]))
          (t/is (await (rejected-approval? context id)))
          (t/is (empty? @syncs))
-         (await (async/wait-for-store store #(= :sync-dialog (get-in % [:notification :tag]))
+         (await (async/wait-for-store store #(= :sync-dialog (get-in @store [:notification :tag]))
                                       "declining restores the standard update notice")))))))
 
 (t/deftest ^:async mcp-library-approval-can-be-granted-up-front-and-reused
@@ -150,7 +150,7 @@
    (with-pending-library-updates
      (^:async fn [{:keys [^js mcp-context store file-id library-id other-file other-lib syncs]}]
        (ptk/emit! store #(dissoc % :current-file-id :permissions))
-       (await (async/wait-for-store store #(nil? (:current-file-id %)) "no file is open"))
+       (await (async/wait-for-store store #(nil? (:current-file-id @store)) "no file is open"))
        (let [id (await (request-library-update mcp-context store "session"))]
          (try
            (let [waiting (await (.applyPendingUpdates mcp-context id))]
@@ -163,7 +163,7 @@
            (t/is (await (rejected-approval? mcp-context (str (uuid/next)))))
            (doseq [target [file-id other-file]]
              (ptk/emit! store #(assoc % :current-file-id target :permissions {:can-edit true}))
-             (await (async/wait-for-store store #(= target (:current-file-id %)) "the target file is open"))
+             (await (async/wait-for-store store #(= target (:current-file-id @store)) "the target file is open"))
              (let [applied (await (.applyPendingUpdates mcp-context id))]
                (t/is (= "applied" (.-status applied)))
                (t/is (= "session" (.-scope applied)))))
@@ -184,7 +184,7 @@
              (t/is (= "session" (.-scope applied))))
            (let [epoch (get-in @store [:mcp :library-approval-epoch])]
              (ptk/emit! store (mcp/revoke-library-update-approvals))
-             (await (async/wait-for-store store #(not= epoch (get-in % [:mcp :library-approval-epoch]))
+             (await (async/wait-for-store store #(not= epoch (get-in @store [:mcp :library-approval-epoch]))
                                           "the user revoked library approval")))
            (t/is (await (rejected-approval? mcp-context id)))
            (t/is (= [[file-id [library-id]]] @syncs))
@@ -199,10 +199,10 @@
          (try
            ((get-in @store [:notification :accept :callback]))
            (ptk/emit! store (mcp/update-mcp-connection-status "disconnected"))
-           (await (async/wait-for-store store #(= "disconnected" (get-in % [:mcp :connection-status]))
+           (await (async/wait-for-store store #(= "disconnected" (get-in @store [:mcp :connection-status]))
                                         "the MCP tab disconnected"))
            (ptk/emit! store (mcp/update-mcp-connection-status "connected" "test"))
-           (await (async/wait-for-store store #(= "connected" (get-in % [:mcp :connection-status]))
+           (await (async/wait-for-store store #(= "connected" (get-in @store [:mcp :connection-status]))
                                         "the MCP tab reconnected"))
            (t/is (await (rejected-approval? mcp-context id)))
            (t/is (empty? @syncs))

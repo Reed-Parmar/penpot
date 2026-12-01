@@ -158,7 +158,6 @@ export class PluginBridge implements TaskDispatchHost {
             }, INITIALIZATION_TIMEOUT_MS);
             let initializing = false;
             ws.on("message", (data: Buffer) => {
-                this.logger.debug("Received WebSocket message: %s", data.toString());
                 try {
                     const message = JSON.parse(data.toString());
                     const connection = this.connectionsBySocket.get(ws);

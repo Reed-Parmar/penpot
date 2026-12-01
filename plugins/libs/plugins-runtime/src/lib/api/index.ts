@@ -232,8 +232,18 @@ export function createApi(
     },
 
     get library(): LibraryContext {
-      checkPermission('library:read');
-      return plugin.context.library;
+      checkPermission('library:read', false);
+      const library = plugin.context.library;
+      if (!workspaceUnavailable()) return library;
+
+      return new Proxy(library, {
+        get(target, key) {
+          if (key !== 'applyPendingUpdates' && key !== 'revokeUpdateApproval') {
+            requireWorkspace();
+          }
+          return Reflect.get(target, key);
+        },
+      });
     },
 
     get fonts(): FontsContext {

@@ -188,6 +188,56 @@ describe('Plugin api', () => {
     });
   });
 
+  describe('library update approvals', () => {
+    it.each(['none', 'loading'])(
+      'keeps approval calls available when the workspace status is %s',
+      async (status) => {
+        const applyPendingUpdates = vi
+          .fn()
+          .mockResolvedValue({ status: 'no-updates' });
+        const revokeUpdateApproval = vi.fn();
+        const { penpot } = createApi({
+          ...pluginManager,
+          manifest: { ...pluginManager.manifest, scope: 'global' },
+          context: {
+            ...pluginManager.context,
+            management: { workspace: { status } },
+            library: { applyPendingUpdates, revokeUpdateApproval },
+          },
+        } as any);
+
+        await expect(
+          Reflect.get(penpot.library, 'applyPendingUpdates')(
+            undefined,
+            'session',
+          ),
+        ).resolves.toEqual({ status: 'no-updates' });
+        Reflect.get(penpot.library, 'revokeUpdateApproval')('approval-id');
+        expect(revokeUpdateApproval).toHaveBeenCalledWith('approval-id');
+        expect(() => penpot.library.local).toThrow('No workspace is ready');
+      },
+    );
+
+    it('requires library:read for the approval calls', () => {
+      const { penpot } = createApi({
+        ...pluginManager,
+        manifest: {
+          ...pluginManager.manifest,
+          scope: 'global',
+          permissions: [],
+        },
+        context: {
+          ...pluginManager.context,
+          management: { workspace: { status: 'none' } },
+        },
+      } as any);
+
+      expect(() => penpot.library).toThrow(
+        'Permission library:read is not granted',
+      );
+    });
+  });
+
   describe('waitForSave', () => {
     it('forwards to plugin.context.waitForSave', async () => {
       await expect(api.penpot.waitForSave(1234)).resolves.toBeUndefined();

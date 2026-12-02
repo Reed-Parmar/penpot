@@ -1406,7 +1406,7 @@
                  (u/not-valid plugin-id :toD (:type shape))
 
                  :else
-                 (.toString (:content shape)))))
+                 (str (path/rendered-content (:content shape))))))
 
            ;; Text shapes
            :getRange
@@ -2131,7 +2131,7 @@
                                       (assoc :selrect selrect)
                                       (assoc :points points)))))))))}
             {:name "d"
-             :get #(-> % u/proxy->shape :content str)
+             :get #(-> % u/proxy->shape :content path/rendered-content str)
              :set
              (fn [_ value]
                (let [segments

@@ -19,6 +19,7 @@
    [app.common.geom.shapes.strokes :as gss]
    [app.common.math :as mth]
    [app.common.schema :as sm]
+   [app.common.types.path.corner-radius :as corner-radius]
    [app.common.types.shape.layout :as ctl]
    [app.common.types.text :as txt]
    [clojure.core :as c]))
@@ -679,6 +680,9 @@
     (cond-> shape
       (cfh/text-shape? shape)
       (update-text-content scale-text-content value)
+
+      (cfh/path-shape? shape)
+      (update :content corner-radius/scale-radii value)
 
       :always
       (gsc/update-corners-scale value)

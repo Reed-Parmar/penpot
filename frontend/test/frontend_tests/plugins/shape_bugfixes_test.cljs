@@ -9,6 +9,7 @@
    [app.common.data :as d]
    [app.common.test-helpers.files :as cthf]
    [app.common.types.component :as ctk]
+   [app.common.types.path :as path]
    [app.common.uuid :as uuid]
    [app.main.data.workspace :as dw]
    [app.main.data.workspace.interactions :as dwi]
@@ -90,6 +91,18 @@
       (let [blur (.-backgroundBlur proxy)]
         (t/is (= (str blur-id) (aget blur "id")))
         (t/is (= 12 (aget blur "value")))))))
+
+(t/deftest path-svg-data-includes-rounded-corners
+  (let [outline (-> (path/from-string "M0,0L100,0L100,100L0,100Z")
+                    (path/set-node-radius #{1} 16))
+        data    {:type :path :content outline}]
+    (with-redefs [u/locate-shape (constantly data)
+                  u/proxy->shape (constantly data)]
+      (let [^js proxy (shape/shape-proxy plugin-id (uuid/next) (uuid/next) (uuid/next))
+            svg-d     (.-d proxy)]
+        (t/is (some #(= :curve-to (:command %)) (path/from-string svg-d)))
+        (t/is (= svg-d (.toD proxy)))
+        (t/is (= svg-d (.-content proxy)))))))
 
 (t/deftest flatten-returns-proxies-for-converted-shapes
   ;; `convert-selected-to-path` runs the WASM boolean/path pipeline, so this

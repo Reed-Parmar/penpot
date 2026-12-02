@@ -108,6 +108,12 @@
         content))
     content))
 
+(defn scale-radii
+  [content factor]
+  (if (and (not= factor 1) (impl/has-corner-radii? content))
+    (impl/from-plain (mapv #(d/update-in-when % [:params :radius] * factor) content))
+    content))
+
 (defn- remove-straight-joints
   [{:keys [vertices repeated] :as path}]
   ;; A node inserted halfway along an edge does not shorten the edge for rounding.

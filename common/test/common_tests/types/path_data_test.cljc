@@ -733,6 +733,20 @@
       (t/is (= [:move-to :line-to :close-path :move-to :line-to]
                (mapv :command result))))))
 
+(t/deftest rounded-seam-keeps-radius-after-closing-and-reopening
+  (let [content (path/from-string "M0,0L100,0L100,100L0,0")
+        rounded (path/set-node-radius content #{3} 32)
+        saved   (path/close-loops rounded)
+        editing (path/close-subpaths saved)]
+    (t/is (= 32.0 (get-in (nth editing 0) [:params :radius])))
+    (t/is (= 32.0 (get-in (nth editing 3) [:params :radius])))
+    (t/is (= saved (path/close-loops editing)))
+    (t/testing "A radius stored only on the closing line survives normalization"
+      (let [closing-line-only (-> (vec rounded)
+                                  (update-in [0 :params] dissoc :radius)
+                                  (path/from-plain))]
+        (t/is (= saved (path/close-loops closing-line-only)))))))
+
 (t/deftest path-close-loops-path-data
   (let [content (path/content
                  [{:command :move-to :params {:x 0.0 :y 0.0}}

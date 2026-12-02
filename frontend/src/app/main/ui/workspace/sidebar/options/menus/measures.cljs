@@ -221,7 +221,7 @@
                           "--")
            :on-change on-radius-change
            :class (stl/css :numeric-input)
-           :value (when (number? value) value)}]]]))])
+           :value value}]]]))])
 
 (mf/defc measures-menu*
   {::mf/wrap [#(mf/memo' % check-measures-menu-props)]}

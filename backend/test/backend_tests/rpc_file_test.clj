@@ -1034,6 +1034,24 @@
     (t/is (th/ex-info? error))
     (t/is (th/ex-of-type? error :not-found))))
 
+(t/deftest library-sync-records-the-applied-date-and-keeps-the-latest
+  (let [profile (th/create-profile* 1)
+        opts    {:project-id (:default-project-id profile)
+                 :profile-id (:id profile)}
+        library (th/create-file* 1 (assoc opts :is-shared true))
+        file    (th/create-file* 2 opts)
+        args    {::th/type :update-file-library-sync-status
+                 ::rpc/profile-id (:id profile)
+                 :file-id (:id file)
+                 :library-id (:id library)}
+        link    {:file-id (:id file) :library-file-id (:id library)}
+        latest  (ct/inst 2000)]
+    (db/insert! th/*system* :file-library-rel link)
+    (doseq [applied [latest (ct/inst 1000)]]
+      (let [result (th/command! (assoc args :library-modified-at applied))]
+        (t/is (nil? (:error result)))
+        (t/is (= latest (:synced-at (db/get* th/*system* :file-library-sync link))))))))
+
 (t/deftest permissions-checks-unlink-library
   (let [profile1 (th/create-profile* 1)
         profile2 (th/create-profile* 2)

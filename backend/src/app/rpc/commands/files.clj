@@ -1301,15 +1301,20 @@
 ;; --- MUTATION COMMAND: update-sync
 
 (defn update-sync
-  [conn {:keys [file-id library-id] :as params}]
-  (bfc/upsert-file-library-sync! conn {:file-id file-id
-                                       :library-file-id library-id
-                                       :synced-at (ct/now)}))
+  [conn {:keys [file-id library-id library-modified-at]}]
+  (let [now       (ct/now)
+        synced-at (if (and library-modified-at (ct/is-before? library-modified-at now))
+                    library-modified-at
+                    now)]
+    (bfc/upsert-file-library-sync! conn {:file-id file-id
+                                         :library-file-id library-id
+                                         :synced-at synced-at})))
 
 (def ^:private schema:update-file-library-sync-status
   [:map {:title "update-file-library-sync-status"}
    [:file-id ::sm/uuid]
-   [:library-id ::sm/uuid]])
+   [:library-id ::sm/uuid]
+   [:library-modified-at {:optional true} ::ct/inst]])
 
 (sv/defmethod ::update-file-library-sync-status
   "Update the synchronization status of a file->library link"

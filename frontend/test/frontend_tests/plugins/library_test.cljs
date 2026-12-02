@@ -70,8 +70,8 @@
         (mock/stub (fn [state]
                      (let [id (:current-file-id state)]
                        (rx/of (cond
-                                (= id file-id) [linked]
-                                (= id other-file) [other-link]
+                                (and (get-in state [:permissions :can-edit]) (= id file-id)) [linked]
+                                (and (get-in state [:permissions :can-edit]) (= id other-file)) [other-link]
                                 :else [])))))
         dwl/apply-pending-library-updates (mock/stub (fn [file libraries]
                                                        (swap! syncs conj [file libraries])))}
@@ -144,6 +144,25 @@
          (t/is (empty? @syncs))
          (await (async/wait-for-store store #(= :sync-dialog (get-in @store [:notification :tag]))
                                       "declining restores the standard update notice")))))))
+
+(t/deftest ^:async mcp-library-approval-reports-a-view-only-file
+  (await
+   (with-pending-library-updates
+     (^:async fn [{:keys [^js mcp-context store syncs]}]
+       (let [id (await (request-library-update mcp-context store "session"))]
+         (try
+           ((get-in @store [:notification :accept :callback]))
+           (ptk/emit! store #(assoc-in % [:permissions :can-edit] false))
+           (await (async/wait-for-store store #(false? (get-in @store [:permissions :can-edit]))
+                                        "the file is view-only"))
+           (let [error (try
+                         (await (.applyPendingUpdates mcp-context id))
+                         nil
+                         (catch :default cause cause))]
+             (t/is (= ::r/read-only (:type (ex-data error))))
+             (t/is (empty? @syncs)))
+           (finally
+             (.revokeUpdateApproval mcp-context id))))))))
 
 (t/deftest ^:async mcp-library-approval-can-be-granted-up-front-and-reused
   (await

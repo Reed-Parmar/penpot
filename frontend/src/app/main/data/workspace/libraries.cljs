@@ -1347,29 +1347,33 @@
                (when-not (= (:frame-id shape) uuid/zero)
                  (dwt/clear-thumbnail file-id (:page-id shape) (:frame-id shape) "frame"))))))))))
 
+(defn- set-library-synced-at
+  [file-id library-id applied-date]
+  (ptk/reify ::set-library-synced-at
+    ptk/UpdateEvent
+    (update [_ state]
+      (if (= file-id (:current-file-id state))
+        (d/update-in-when state [:files library-id] update :synced-at
+                          #(if (or (nil? %) (ct/is-after? applied-date %)) applied-date %))
+        state))))
+
 (defn- mark-library-synced
   "Tells the backend that `file-id` is synced with `library-id`. Only the
   update notice depends on it, so a failure (e.g. edit rights lost
   meanwhile) is logged and ignored."
-  [file-id library-id]
-  (->> (rp/cmd! :update-file-library-sync-status
-                {:file-id file-id
-                 :library-id library-id})
-       (rx/catch (fn [cause]
-                   (log/warn :hint "unable to mark the library as synced"
-                             :file-id (str file-id)
-                             :library-id (str library-id)
-                             :cause cause)
-                   (rx/empty)))))
-
-(defn- restore-library-synced-at
-  "Puts back the sync date of `library-id` a rejected sync moved forward,
-  so its update notice can show again."
-  [library-id synced-at]
-  (ptk/reify ::restore-library-synced-at
-    ptk/UpdateEvent
-    (update [_ state]
-      (d/update-in-when state [:files library-id] assoc :synced-at synced-at))))
+  [file-id library-id library-modified-at]
+  (rx/concat
+   (rx/of (set-library-synced-at file-id library-id library-modified-at))
+   (->> (rp/cmd! :update-file-library-sync-status
+                 {:file-id file-id
+                  :library-id library-id
+                  :library-modified-at library-modified-at})
+        (rx/catch (fn [cause]
+                    (log/warn :hint "unable to mark the library as synced"
+                              :file-id (str file-id)
+                              :library-id (str library-id)
+                              :cause cause)
+                    (rx/empty))))))
 
 (defn sync-file
   "Synchronize the given file from the given library. Walk through all
@@ -1391,17 +1395,8 @@
                    (contains? valid-asset-types asset-type)))
    (dm/assert! (or (nil? asset-id)
                    (uuid? asset-id)))
-   (let [;; The sync date this sync replaced, if it replaced one
-         synced-at (volatile! ::unchanged)]
+   (let [external-full-sync? (and (not= file-id library-id) (nil? asset-type))]
      (ptk/reify ::sync-file
-       ptk/UpdateEvent
-       (update [_ state]
-         (if (and (not= library-id (:current-file-id state))
-                  (nil? asset-id))
-           (do (vreset! synced-at (dm/get-in state [:files library-id :synced-at]))
-               (d/update-in-when state [:files library-id] assoc :synced-at (ct/now)))
-           state))
-
        ptk/WatchEvent
        (watch [it state stream]
          (when (and (some? file-id) (some? library-id)) ; Prevent race conditions while navigating out of the file
@@ -1466,14 +1461,12 @@
               ;; Keep the sync pending until its layout work starts.
               (wrf/with-pending :sync-file pending-ids frontend-sync)
 
-              (when (not= file-id library-id)
+              (when-let [applied-date (when (and external-full-sync? (= file-id current-file-id))
+                                        (dm/get-in state [:files library-id :modified-at]))]
                 (let [stopper-s     (rx/filter (ptk/type? ::dw/finalize-workspace) stream)
                       rolled-back-s (->> stream
                                          (rx/filter (ptk/type? ::dps/rolled-back))
                                          (rx/filter #(contains? (:file-ids (deref %)) file-id)))
-                      restore       (if (= ::unchanged @synced-at)
-                                      (rx/empty)
-                                      (rx/of (restore-library-synced-at library-id @synced-at)))
                       ;; Checked once the rollback has undone the sync locally
                       notify        #(->> (dps/wait-persisted)
                                           (rx/map (fn [_] (notify-sync-file))))]
@@ -1491,20 +1484,18 @@
                        (rx/mapcat (fn [outcome]
                                     (case outcome
                                       ::saved
-                                      (mark-library-synced file-id library-id)
+                                      (mark-library-synced file-id library-id applied-date)
 
                                       ;; Never saved: the update notice can show again
                                       ;; once the release of the failed save undoes the sync
                                       ::failed
-                                      (rx/concat
-                                       restore
-                                       (->> rolled-back-s
-                                            (rx/take 1)
-                                            (rx/take-until stopper-s)
-                                            (rx/mapcat (fn [_] (notify)))))
+                                      (->> rolled-back-s
+                                           (rx/take 1)
+                                           (rx/take-until stopper-s)
+                                           (rx/mapcat (fn [_] (notify))))
 
                                       ::rolled-back
-                                      (rx/concat restore (notify))))))))))))))))
+                                      (notify)))))))))))))))
 
 
 ;; FIXME: the data should be set on the backend for clock consistency

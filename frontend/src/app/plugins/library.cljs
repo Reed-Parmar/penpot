@@ -1468,7 +1468,10 @@
         file-id (:current-file-id state)]
     (js/Promise.
      (fn [resolve reject]
-       (->> (rx/defer #(dwl/get-pending-library-updates state))
+       (->> (rx/defer (fn []
+                        (when file-id
+                          (check-library-update-permissions plugin-id))
+                        (dwl/get-pending-library-updates state)))
             (rx/map (fn [libraries]
                       (require-library-update-approval plugin-id id)
                       (if (seq libraries)

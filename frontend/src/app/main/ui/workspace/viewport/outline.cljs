@@ -12,6 +12,7 @@
    [app.common.geom.shapes :as gsh]
    [app.common.types.component :as ctk]
    [app.common.types.container :as ctn]
+   [app.common.types.path :as path]
    [app.main.refs :as refs]
    [app.main.ui.hooks :as hooks]
    [app.main.ui.shapes.attrs :as attrs]
@@ -45,7 +46,7 @@
         path-data
         (mf/with-memo [path? content]
           (when (and ^boolean path? (some? content))
-            (.toString content)))
+            (.toString (path/rendered-content content))))
 
         border-attrs
         (attrs/get-border-props shape)

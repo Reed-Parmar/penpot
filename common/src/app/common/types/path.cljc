@@ -15,6 +15,7 @@
    [app.common.geom.rect :as grc]
    [app.common.geom.shapes.common :as gco]
    [app.common.types.path.bool :as bool]
+   [app.common.types.path.corner-radius :as corner-radius]
    [app.common.types.path.helpers :as helpers]
    [app.common.types.path.impl :as impl]
    [app.common.types.path.segment :as segment]
@@ -33,6 +34,10 @@
 
 (def schema:content impl/schema:content)
 (def schema:segments impl/schema:segments)
+
+(def get-radius-node-indices corner-radius/get-eligible-indices)
+(def set-node-radius corner-radius/set-radius)
+(def rendered-content corner-radius/rendered-content)
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; CONSTRUCTORS & TYPE METHODS

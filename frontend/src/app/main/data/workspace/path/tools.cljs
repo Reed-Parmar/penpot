@@ -439,6 +439,19 @@
         (update-path-content state new-content
                              (merge-coincident new-content node-idx))))))
 
+(defn set-selection-radius
+  "Sets the radius of the selected path corners."
+  [radius]
+  (ptk/reify ::set-selection-radius
+    ptk/UpdateEvent
+    (update [_ state]
+      (let [content (st/get-path state :content)
+            indices (:nodes (st/get-selection state))
+            rounded (path/set-node-radius content indices radius)]
+        (if (= content rounded)
+          state
+          (st/set-content state rounded))))))
+
 (defn toggle-snap []
   (ptk/reify ::toggle-snap
     ptk/UpdateEvent

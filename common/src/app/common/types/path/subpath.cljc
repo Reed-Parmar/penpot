@@ -32,8 +32,10 @@
     (if (and close? (pt= (:from subpath) (:to subpath)))
       ;; Avoid adding a duplicate node at an already closed seam.
       subpath
-      (let [command (if close?
-                      (helpers/make-line-to (:from subpath))
+      (let [radius  (get-in subpath [:data 0 :params :radius])
+            command (if close?
+                      (cond-> (helpers/make-line-to (:from subpath))
+                        (some? radius) (assoc-in [:params :radius] radius))
                       command)
             p       (helpers/segment->point command)]
         (-> subpath
@@ -44,16 +46,14 @@
   "Reverses a single command"
   [command prev]
 
-  (let [{:keys [x y]} (:params prev)
+  (let [{:keys [x y radius]} (:params prev)
         {:keys [c1x c1y c2x c2y]} (:params command)]
+    (cond-> (update command :params #(-> % (assoc :x x :y y) (dissoc :radius)))
+      (= :curve-to (:command command))
+      (update :params assoc :c1x c2x :c1y c2y :c2x c1x :c2y c1y)
 
-    (-> command
-        (update :params assoc :x x :y y)
-
-        (cond-> (= :curve-to (:command command))
-          (update :params assoc
-                  :c1x c2x :c1y c2y
-                  :c2x c1x :c2y c1y)))))
+      (and (= :line-to (:command command)) (some? radius))
+      (assoc-in [:params :radius] radius))))
 
 (defn reverse-subpath
   "Reverses a subpath starting with move-to"
@@ -65,8 +65,14 @@
             (conj result (reverse-command command prev))
             result))
 
-        new-data (->> subpath :data d/with-prev reverse
-                      (reduce reverse-commands [(helpers/make-move-to (:to subpath))]))]
+        data     (:data subpath)
+        radius   (or (get-in (peek data) [:params :radius])
+                     (when (pt= (:from subpath) (:to subpath))
+                       (get-in (first data) [:params :radius])))
+        start    (cond-> (helpers/make-move-to (:to subpath))
+                   (some? radius) (assoc-in [:params :radius] radius))
+        new-data (->> data d/with-prev reverse
+                      (reduce reverse-commands [start]))]
 
     (make-subpath (:to subpath) (:from subpath) new-data)))
 
@@ -208,8 +214,12 @@
             (= :close-path (:command last-seg))
             (not (pt= from to)))
       subpath
-      (let [data (cond-> data
-                   (= :line-to (:command last-seg)) (pop))]
+      (let [line?  (= :line-to (:command last-seg))
+            radius (get-in last-seg [:params :radius])
+            data   (cond-> data
+                     line? (pop)
+                     (and line? (some? radius) (nil? (get-in data [0 :params :radius])))
+                     (assoc-in [0 :params :radius] radius))]
         (assoc subpath
                :to from
                :data (conj data {:command :close-path :params {}}))))))

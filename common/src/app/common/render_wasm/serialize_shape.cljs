@@ -27,7 +27,8 @@
    [app.common.render-wasm.api.props :as props]
    [app.common.render-wasm.api.select :as wselect]
    [app.common.render-wasm.api.upload :as upload]
-   [app.common.render-wasm.svg-derived :as svg-derived]))
+   [app.common.render-wasm.svg-derived :as svg-derived]
+   [app.common.types.path :as path]))
 
 (defn needs-shape-tail?
   "True when `shape` needs the per-shape svg-attrs/path tail after a
@@ -46,7 +47,7 @@
 
   (let [type (:type shape)]
     (when (and (contains? #{:path :bool} type) (some? (:content shape)))
-      (props/set-shape-path-content (:content shape)))))
+      (props/set-shape-path-content (path/rendered-content (:content shape))))))
 
 (defn serialize-shape
   "Applies every host-independent WASM property of `shape`."

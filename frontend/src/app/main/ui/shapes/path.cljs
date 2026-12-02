@@ -30,7 +30,7 @@
   (let [content (get shape :content)
         pdata   (mf/with-memo [content]
                   (try
-                    (content->string content)
+                    (content->string (path/rendered-content content))
                     (catch :default cause
                       (log/error :hint "unexpected error on formatting path"
                                  :shape-name (:name shape)

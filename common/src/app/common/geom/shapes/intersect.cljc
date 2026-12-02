@@ -15,6 +15,7 @@
    [app.common.geom.shapes.common :as gco]
    [app.common.geom.shapes.text :as gte]
    [app.common.math :as mth]
+   [app.common.types.path.corner-radius :as corner-radius]
    [app.common.types.path.segment :as path.segm]))
 
 (defn orientation
@@ -180,11 +181,14 @@
           ;; we fallback to check its bounding box otherwise the performance penalty
           ;; is too big
           ;; TODO: Look for ways to optimize this operation
-          simple? (> (count (:content shape)) 100)
+          complex? (> (count (:content shape)) 100)
+          shape    (if complex?
+                     shape
+                     (update shape :content corner-radius/rendered-content))
 
           rect-points  (grc/rect->points rect)
           rect-lines   (points->lines rect-points)
-          path-lines   (if simple?
+          path-lines   (if complex?
                          (points->lines (:points shape))
                          (path.segm/path->lines shape))
           start-point (-> shape :content (first) :params (gpt/point))]

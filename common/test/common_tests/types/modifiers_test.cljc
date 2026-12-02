@@ -13,6 +13,7 @@
    [app.common.math :as mth]
    [app.common.schema :as sm]
    [app.common.types.modifiers :as ctm]
+   [app.common.types.path :as path]
    [app.common.types.shape :as cts]
    [app.common.uuid :as uuid]
    [clojure.test :as t]))
@@ -630,6 +631,19 @@
     (let [shape  (make-shape 100 50)
           result (ctm/apply-modifier shape {:type :unknown})]
       (t/is (= shape result)))))
+
+(t/deftest scale-content-scales-path-corner-radii
+  (let [outline (-> (path/from-string "M0,0L100,0L100,100L0,100L0,0")
+                    (path/set-node-radius #{0 1} 16))
+        shape   (cts/setup-shape {:type :path :content outline :r1 0 :r2 0 :r3 0 :r4 0})
+        mods    (ctm/resize-modifiers (gpt/point 2 2) (gpt/point 0 0))
+        resized (gsh/transform-shape shape mods)
+        scaled  (gsh/transform-shape shape (ctm/scale-content mods 2))]
+    (t/is (= [16.0 16.0 nil nil 16.0]
+             (mapv #(get-in % [:params :radius]) (:content resized))))
+    (t/is (= [32.0 32.0 nil nil 32.0]
+             (mapv #(get-in % [:params :radius]) (:content scaled))))
+    (t/is (= 200.0 (get-in (second (:content scaled)) [:params :x])))))
 
 (t/deftest apply-structure-modifiers-test
   (t/testing "applies structure-parent and structure-child ops in order"

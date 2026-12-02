@@ -72,6 +72,7 @@
 (dm/export tools/align-nodes)
 (dm/export tools/distribute-nodes)
 (dm/export tools/set-selection-coordinate)
+(dm/export tools/set-selection-radius)
 
 ;; Undo/redo
 (dm/export undo/undo-path)

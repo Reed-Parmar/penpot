@@ -208,6 +208,23 @@
                       {:x (if (= 1 (count xs)) (first xs) :multiple)
                        :y (if (= 1 (count ys)) (first ys) :multiple)})))))))
 
+        node-radii
+        (mf/with-memo [content selection]
+          (let [{:keys [nodes segments handlers]} selection]
+            (when (and (some? content) (seq nodes) (empty? segments) (empty? handlers))
+              (let [eligible (cpath/get-radius-node-indices content)
+                    enabled  (every? eligible nodes)
+                    radii    (when enabled
+                               (into #{} (map #(get-in (nth content %) [:params :radius] 0)) nodes))]
+                {:enabled enabled
+                 :value (if (= 1 (count radii)) (first radii) :multiple)}))))
+
+        on-node-radius-change
+        (mf/use-fn
+         (fn [value]
+           (when (number? value)
+             (st/emit! (drp/set-selection-radius value)))))
+
         on-node-x-change
         (mf/use-fn (mf/deps ox)
                    (fn [value] (when (some? value) (st/emit! (drp/set-selection-coordinate :x (+ value ox))))))
@@ -220,7 +237,9 @@
      (when (some? node-values)
        [:> node-position-menu* {:values node-values
                                 :on-x-change on-node-x-change
-                                :on-y-change on-node-y-change}])
+                                :on-y-change on-node-y-change
+                                :node-radii node-radii
+                                :on-radius-change on-node-radius-change}])
      ;; Show read-only shape measures when no path element is selected.
      (when (nil? node-values)
        [:div {:style {:pointer-events "none" :opacity 0.6}}

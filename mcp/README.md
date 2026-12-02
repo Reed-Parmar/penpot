@@ -194,6 +194,18 @@ When using a client that only supports stdio transport like **Claude Desktop**,
 a proxy like [mcp-remote](https://github.com/geelen/mcp-remote) is required. 
 More information on connecting your client follows below.
 
+#### Applying library updates
+
+Call `apply_library_updates` to request permission for the pending updates in
+the open file. For a workflow that may update libraries several times, call it
+with `scope: "session"` up front. The user can approve in Penpot before any
+updates are pending. Then call the tool with the returned `approvalId` to check
+and apply pending updates in the current file. Keep that ID within the workflow.
+
+Use the same Penpot tab for later calls. When the workflow ends, call the tool
+with its approval ID and `revoke: true`. The user can also revoke all library
+update approvals from the tab's MCP menu, or by disconnecting.
+
 #### Using a Proxy for stdio Transport
 
 The `mcp-remote` package can proxy stdio transport to Streamable HTTP,

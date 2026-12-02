@@ -9910,6 +9910,10 @@ msgstr "MCP conectado"
 msgid "workspace.toolbar.mcp-copy-session-id"
 msgstr "Copiar ID de sesión"
 
+#: src/app/main/ui/components/mcp_menu.cljs
+msgid "workspace.toolbar.mcp-revoke-library-approvals"
+msgstr "Revocar los permisos para actualizar bibliotecas"
+
 #: src/app/main/ui/components/mcp_menu.cljs:33
 msgid "workspace.toolbar.mcp-session-copied"
 msgstr "ID de sesión copiado"
@@ -10126,6 +10130,26 @@ msgstr "Ignorar"
 #: src/app/main/data/workspace/libraries.cljs:1498
 msgid "workspace.updates.more-info"
 msgstr "Más información"
+
+#: src/app/plugins/library.cljs
+msgid "workspace.updates.plugin-approval"
+msgstr "¿Permitir que este plugin actualice %s desde estas bibliotecas: %s?"
+
+#: src/app/plugins/library.cljs
+msgid "workspace.updates.plugin-session-approval"
+msgstr "¿Permitir que este flujo de trabajo de MCP aplique las actualizaciones de bibliotecas pendientes en los archivos abiertos en esta pestaña? Puedes revocar el permiso desde el menú de MCP."
+
+#: src/app/plugins/library.cljs
+msgid "workspace.updates.plugin-allow-session"
+msgstr "Permitir durante este flujo de trabajo"
+
+#: src/app/plugins/library.cljs
+msgid "workspace.updates.plugin-allow-session-in-tab"
+msgstr "Permitir todas las actualizaciones en esta pestaña durante este flujo de trabajo"
+
+#: src/app/plugins/library.cljs
+msgid "workspace.updates.plugin-allow-once"
+msgstr "Permitir una vez"
 
 #: src/app/main/data/workspace/libraries.cljs:1496
 msgid "workspace.updates.there-are-updates"

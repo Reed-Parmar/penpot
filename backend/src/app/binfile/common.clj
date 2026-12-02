@@ -577,7 +577,7 @@
   "INSERT INTO file_library_sync (file_id, library_file_id, synced_at)
    VALUES (?::uuid, ?::uuid, ?::timestamptz)
    ON CONFLICT (file_id, library_file_id)
-   DO UPDATE SET synced_at = EXCLUDED.synced_at;")
+   DO UPDATE SET synced_at = GREATEST(file_library_sync.synced_at, EXCLUDED.synced_at);")
 
 (defn upsert-file-library-sync!
   [conn {:keys [file-id library-file-id synced-at]}]

@@ -88,6 +88,10 @@
         (mf/use-fn
          #(st/emit! (mcp/user-disconnect-mcp)))
 
+        on-revoke-library-approvals
+        (mf/use-fn
+         #(st/emit! (mcp/revoke-library-update-approvals)))
+
         on-copy-session
         (mf/use-fn
          (mf/deps session-id copied-text copy-error)
@@ -134,6 +138,10 @@
          [:> dropdown-menu-item* {:class (stl/css :toolbar-mcp-dropdown-item)
                                   :on-click on-copy-session}
           (tr "workspace.toolbar.mcp-copy-session-id")])
+       (when is-mcp-connected
+         [:> dropdown-menu-item* {:class (stl/css :toolbar-mcp-dropdown-item)
+                                  :on-click on-revoke-library-approvals}
+          (tr "workspace.toolbar.mcp-revoke-library-approvals")])
        [:> dropdown-menu-item* {:class (stl/css :toolbar-mcp-dropdown-item)
                                 :on-click (if is-connection-requested on-disconnect on-connect)}
         (if is-connection-requested

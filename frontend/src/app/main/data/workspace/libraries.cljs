@@ -1347,29 +1347,33 @@
                (when-not (= (:frame-id shape) uuid/zero)
                  (dwt/clear-thumbnail file-id (:page-id shape) (:frame-id shape) "frame"))))))))))
 
+(defn- set-library-synced-at
+  [file-id library-id applied-date]
+  (ptk/reify ::set-library-synced-at
+    ptk/UpdateEvent
+    (update [_ state]
+      (if (= file-id (:current-file-id state))
+        (d/update-in-when state [:files library-id] update :synced-at
+                          #(if (or (nil? %) (ct/is-after? applied-date %)) applied-date %))
+        state))))
+
 (defn- mark-library-synced
   "Tells the backend that `file-id` is synced with `library-id`. Only the
   update notice depends on it, so a failure (e.g. edit rights lost
   meanwhile) is logged and ignored."
-  [file-id library-id]
-  (->> (rp/cmd! :update-file-library-sync-status
-                {:file-id file-id
-                 :library-id library-id})
-       (rx/catch (fn [cause]
-                   (log/warn :hint "unable to mark the library as synced"
-                             :file-id (str file-id)
-                             :library-id (str library-id)
-                             :cause cause)
-                   (rx/empty)))))
-
-(defn- restore-library-synced-at
-  "Puts back the sync date of `library-id` a rejected sync moved forward,
-  so its update notice can show again."
-  [library-id synced-at]
-  (ptk/reify ::restore-library-synced-at
-    ptk/UpdateEvent
-    (update [_ state]
-      (d/update-in-when state [:files library-id] assoc :synced-at synced-at))))
+  [file-id library-id library-modified-at]
+  (rx/concat
+   (rx/of (set-library-synced-at file-id library-id library-modified-at))
+   (->> (rp/cmd! :update-file-library-sync-status
+                 {:file-id file-id
+                  :library-id library-id
+                  :library-modified-at library-modified-at})
+        (rx/catch (fn [cause]
+                    (log/warn :hint "unable to mark the library as synced"
+                              :file-id (str file-id)
+                              :library-id (str library-id)
+                              :cause cause)
+                    (rx/empty))))))
 
 (defn sync-file
   "Synchronize the given file from the given library. Walk through all
@@ -1391,17 +1395,8 @@
                    (contains? valid-asset-types asset-type)))
    (dm/assert! (or (nil? asset-id)
                    (uuid? asset-id)))
-   (let [;; The sync date this sync replaced, if it replaced one
-         synced-at (volatile! ::unchanged)]
+   (let [external-full-sync? (and (not= file-id library-id) (nil? asset-type))]
      (ptk/reify ::sync-file
-       ptk/UpdateEvent
-       (update [_ state]
-         (if (and (not= library-id (:current-file-id state))
-                  (nil? asset-id))
-           (do (vreset! synced-at (dm/get-in state [:files library-id :synced-at]))
-               (d/update-in-when state [:files library-id] assoc :synced-at (ct/now)))
-           state))
-
        ptk/WatchEvent
        (watch [it state stream]
          (when (and (some? file-id) (some? library-id)) ; Prevent race conditions while navigating out of the file
@@ -1466,14 +1461,12 @@
               ;; Keep the sync pending until its layout work starts.
               (wrf/with-pending :sync-file pending-ids frontend-sync)
 
-              (when (not= file-id library-id)
+              (when-let [applied-date (when (and external-full-sync? (= file-id current-file-id))
+                                        (dm/get-in state [:files library-id :modified-at]))]
                 (let [stopper-s     (rx/filter (ptk/type? ::dw/finalize-workspace) stream)
                       rolled-back-s (->> stream
                                          (rx/filter (ptk/type? ::dps/rolled-back))
                                          (rx/filter #(contains? (:file-ids (deref %)) file-id)))
-                      restore       (if (= ::unchanged @synced-at)
-                                      (rx/empty)
-                                      (rx/of (restore-library-synced-at library-id @synced-at)))
                       ;; Checked once the rollback has undone the sync locally
                       notify        #(->> (dps/wait-persisted)
                                           (rx/map (fn [_] (notify-sync-file))))]
@@ -1491,20 +1484,18 @@
                        (rx/mapcat (fn [outcome]
                                     (case outcome
                                       ::saved
-                                      (mark-library-synced file-id library-id)
+                                      (mark-library-synced file-id library-id applied-date)
 
                                       ;; Never saved: the update notice can show again
                                       ;; once the release of the failed save undoes the sync
                                       ::failed
-                                      (rx/concat
-                                       restore
-                                       (->> rolled-back-s
-                                            (rx/take 1)
-                                            (rx/take-until stopper-s)
-                                            (rx/mapcat (fn [_] (notify)))))
+                                      (->> rolled-back-s
+                                           (rx/take 1)
+                                           (rx/take-until stopper-s)
+                                           (rx/mapcat (fn [_] (notify))))
 
                                       ::rolled-back
-                                      (rx/concat restore (notify))))))))))))))))
+                                      (notify)))))))))))))))
 
 
 ;; FIXME: the data should be set on the backend for clock consistency
@@ -1539,76 +1530,74 @@
        (when (> (:modified-at library) sync-date)
          (ctf/used-assets-changed-since file-data library sync-date))))))
 
+(defn get-pending-library-updates
+  "Return the linked libraries with updates that would change the open file."
+  [state]
+  (let [file-id      (:current-file-id state)
+        file         (dsh/lookup-file state file-id)
+        file-data    (get file :data)
+        ignore-until (get file :ignore-sync-until)
+        candidates   (->> (vals (get state :files))
+                          (filter #(= (:library-of %) file-id))
+                          (filter #(seq (assets-need-sync % file-data ignore-until))))]
+    (if-not (and file-data (dm/get-in state [:permissions :can-edit]) (seq candidates))
+      (rx/of [])
+      ;; Defer the dry run to keep large libraries from blocking the UI.
+      (->> (rx/timer 0)
+           (rx/map (fn [_]
+                     (let [libraries (dsh/lookup-libraries state)]
+                       (into []
+                             (filter (fn [library]
+                                       (seq (:redo-changes
+                                             (cll/generate-sync-file-changes
+                                              (pcb/empty-changes)
+                                              nil
+                                              nil
+                                              file-id
+                                              nil
+                                              (:id library)
+                                              libraries
+                                              file-id
+                                              true)))))
+                             candidates))))))))
+
+(defn apply-pending-library-updates
+  "Queue library syncs and propagate the consuming file's token values."
+  [file-id library-ids]
+  (apply st/emit! (map #(sync-file file-id %) library-ids))
+  (st/emit! (dwtp/propagate-workspace-tokens)))
+
 (defn notify-sync-file
-  "Notify the user that there are updates in the libraries used by the
-   current file, and ask if he wants to update them now."
+  "Notify the user that there are updates in the libraries used by
+   the current file, and ask if he wants to update them now."
   []
   (ptk/reify ::notify-sync-file
     ptk/WatchEvent
     (watch [_ state _]
-      (let [file-id      (:current-file-id state)
-            file         (dsh/lookup-file state file-id)
-            file-data    (get file :data)
-            ignore-until (get file :ignore-sync-until)
-            permissions  (:permissions state)
+      (let [file-id (:current-file-id state)]
+        (->> (get-pending-library-updates state)
+             (rx/filter seq)
+             (rx/map (fn [libraries-with-changes]
+                       (let [do-more-info
+                             #(modal/show! :libraries-dialog {:starting-tab "updates" :file-id file-id})
 
-            libraries-need-sync
-            (->> (vals (get state :files))
-                 (filter #(= (:library-of %) file-id))
-                 (filter #(seq (assets-need-sync % file-data ignore-until))))]
+                             do-update
+                             #(do (apply-pending-library-updates
+                                   file-id (mapv :id libraries-with-changes))
+                                  (st/emit! (ntf/hide)))
 
-        (if-not (and (:can-edit permissions)
-                     (seq libraries-need-sync))
-          ;; Fast path: no libraries need sync based on timestamps
-          (rx/empty)
-
-          ;; Defer the expensive change generation check to avoid blocking the UI.
-          ;; For files with many libraries, this prevents stuttering/freezing.
-          (->> (rx/timer 0)
-               (rx/map (fn [_]
-                         ;; This runs asynchronously on the next tick.
-                         ;; Filter libraries to only those that would produce actual sync changes.
-                         (let [libraries (dsh/lookup-libraries state)]
-                           (filter (fn [library]
-                                     (seq (:redo-changes
-                                           (cll/generate-sync-file-changes
-                                            (pcb/empty-changes)
-                                            nil
-                                            nil
-                                            file-id
-                                            nil
-                                            (:id library)
-                                            libraries
-                                            file-id
-                                            true))))
-                                   libraries-need-sync))))
-               (rx/filter seq)
-               (rx/map (fn [libraries-with-changes]
-                         (let [do-more-info
-                               #(modal/show! :libraries-dialog {:starting-tab "updates" :file-id file-id})
-
-                               do-update
-                               #(do (apply st/emit! (map (fn [library]
-                                                           (sync-file file-id (:id library)))
-                                                         libraries-with-changes))
-                                    ;; Launch a local tokens propagation, so that the copies have the token values
-                                    ;; with the local tokens status, not the one coming from the external library.
-                                    (st/emit! (dwtp/propagate-workspace-tokens))
-                                    (st/emit! (ntf/hide)))
-
-                               do-dismiss
-                               #(st/emit! ignore-sync (ntf/hide))]
-
-                           (ntf/dialog
-                            :content (tr "workspace.updates.there-are-updates")
-                            :controls :inline-actions
-                            :links   [{:label (tr "workspace.updates.more-info")
-                                       :callback do-more-info}]
-                            :cancel {:label (tr "workspace.updates.dismiss")
-                                     :callback do-dismiss}
-                            :accept {:label (tr "workspace.updates.update")
-                                     :callback do-update}
-                            :tag :sync-dialog))))))))))
+                             do-dismiss
+                             #(st/emit! ignore-sync (ntf/hide))]
+                         (ntf/dialog
+                          :content (tr "workspace.updates.there-are-updates")
+                          :controls :inline-actions
+                          :links   [{:label (tr "workspace.updates.more-info")
+                                     :callback do-more-info}]
+                          :cancel {:label (tr "workspace.updates.dismiss")
+                                   :callback do-dismiss}
+                          :accept {:label (tr "workspace.updates.update")
+                                   :callback do-update}
+                          :tag :sync-dialog)))))))))
 
 (defn touch-component
   "Update the modified-at attribute of the component to now"

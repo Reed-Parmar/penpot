@@ -9807,6 +9807,10 @@ msgstr "MCP connected"
 msgid "workspace.toolbar.mcp-copy-session-id"
 msgstr "Copy session ID"
 
+#: src/app/main/ui/components/mcp_menu.cljs
+msgid "workspace.toolbar.mcp-revoke-library-approvals"
+msgstr "Revoke library update approvals"
+
 #: src/app/main/ui/components/mcp_menu.cljs:33
 msgid "workspace.toolbar.mcp-session-copied"
 msgstr "Session ID copied"
@@ -10023,6 +10027,26 @@ msgstr "Dismiss"
 #: src/app/main/data/workspace/libraries.cljs:1498
 msgid "workspace.updates.more-info"
 msgstr "More info"
+
+#: src/app/plugins/library.cljs
+msgid "workspace.updates.plugin-approval"
+msgstr "Allow this plugin to update %s from these libraries: %s?"
+
+#: src/app/plugins/library.cljs
+msgid "workspace.updates.plugin-session-approval"
+msgstr "Allow this MCP workflow to apply pending library updates in files opened in this tab? You can revoke permission in the MCP menu."
+
+#: src/app/plugins/library.cljs
+msgid "workspace.updates.plugin-allow-session"
+msgstr "Allow for this workflow"
+
+#: src/app/plugins/library.cljs
+msgid "workspace.updates.plugin-allow-session-in-tab"
+msgstr "Allow all updates in this tab for this workflow"
+
+#: src/app/plugins/library.cljs
+msgid "workspace.updates.plugin-allow-once"
+msgstr "Allow once"
 
 #: src/app/main/data/workspace/libraries.cljs:1496
 msgid "workspace.updates.there-are-updates"

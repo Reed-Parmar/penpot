@@ -55,6 +55,15 @@ before retrying them.
 Writes also throw when the user cannot edit the file, a version is being previewed or the canvas stopped rendering;
 the error says which. These do not pass by waiting: tell the user.
 
+# Library Updates
+
+Use `apply_library_updates` when a consuming file needs changes from a shared
+library. If the user asks you to propagate changes as you go, request
+`scope: "session"` before work begins and ask them to approve in Penpot.
+Use the returned approval ID in the same tab. A result with `scope: "session"`
+means the ID can be reused. Keep the ID within this workflow and revoke it
+when the workflow ends.
+
 # The Structure of Penpot Designs
 
 A Penpot design ultimately consists of shapes.

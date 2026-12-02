@@ -80,7 +80,8 @@
                (get-in state [:mcp :token-valid]))
         (update state :mcp assoc
                 :connection-requested true
-                :connection-status "connecting")
+                :connection-status "connecting"
+                :library-approval-epoch nil)
         state))
 
     ptk/WatchEvent
@@ -143,10 +144,25 @@
      ptk/UpdateEvent
      (update [_ state]
        (if (get-in state [:mcp :connection-requested])
-         (update state :mcp assoc
-                 :connection-status value
-                 :session-id session-id)
+         (let [{:keys [connection-status library-approval-epoch] :as mcp} (:mcp state)
+               epoch (when (= value "connected")
+                       (or (when (and (= connection-status value) (= (:session-id mcp) session-id))
+                             library-approval-epoch)
+                           (js/Symbol)))]
+           (update state :mcp assoc
+                   :connection-status value
+                   :session-id session-id
+                   :library-approval-epoch epoch))
          state)))))
+
+(defn revoke-library-update-approvals
+  []
+  (ptk/reify ::revoke-library-update-approvals
+    ptk/UpdateEvent
+    (update [_ state]
+      (if (= "connected" (get-in state [:mcp :connection-status]))
+        (assoc-in state [:mcp :library-approval-epoch] (js/Symbol))
+        state))))
 
 ;; This event will arrive when the user selects disconnect on the menu
 (defn user-disconnect-mcp
@@ -157,7 +173,8 @@
       (update state :mcp assoc
               :connection-requested false
               :connection-status "disconnected"
-              :session-id nil))
+              :session-id nil
+              :library-approval-epoch nil))
 
     ptk/WatchEvent
     (watch [_ _ _]
@@ -314,7 +331,8 @@
                 :enabled mcp-enabled?
                 :connection-requested false
                 :connection-status "disconnected"
-                :session-id nil)))
+                :session-id nil
+                :library-approval-epoch nil)))
 
     ptk/WatchEvent
     (watch [_ state stream]

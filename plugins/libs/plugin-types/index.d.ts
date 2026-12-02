@@ -3281,6 +3281,37 @@ export type LibraryContext = {
   availableLibraries(): Promise<LibrarySummary[]>;
 
   /**
+   * Lists linked libraries with pending updates for the open editable file.
+   * Requires `library:read`. This method previews the updates without applying them.
+   * Returns an empty array when there is no editable file or no pending update.
+   * Rejects if the open file changes while the updates are checked.
+   */
+  getPendingUpdates(): Promise<PendingLibraryUpdate[]>;
+
+  /**
+   * Requests approval to apply pending library updates in the open file.
+   * Call with the returned approval ID after the user accepts the Penpot prompt.
+   * The default scope is `once`, for the pending set of updates in the open file.
+   * The MCP plugin can request `session` scope before updates exist. This lets the
+   * workflow reuse its approval ID across files in the same connected tab.
+   * The prompt expires after two minutes. Session approval lasts until the
+   * workflow revokes it, the tab disconnects, or the user revokes it in the MCP menu.
+   * Requires `library:read` and `content:write`. The call rejects an invalid or stale approval.
+   * Call `penpot.waitForSave()` to wait for the applied changes to be saved.
+   */
+  applyPendingUpdates(
+    approvalId?: string,
+    scope?: 'once' | 'session',
+  ): Promise<
+    | { status: 'no-updates'; scope?: 'session' }
+    | { status: 'awaiting-approval'; approvalId: string }
+    | { status: 'applied'; libraryIds: string[]; scope?: 'session' }
+  >;
+
+  /** Revokes a pending or approved library update permission by its approval ID. */
+  revokeUpdateApproval(approvalId: string): void;
+
+  /**
    * Connects to a specific library identified by its ID.
    * @return Returns a promise that resolves to the `Library` object representing the connected library.
    * @param libraryId - The ID of the library to connect to.
@@ -3292,6 +3323,12 @@ export type LibraryContext = {
    */
   connectLibrary(libraryId: string): Promise<Library>;
 };
+
+/** A linked library with pending changes in the open file. */
+export interface PendingLibraryUpdate {
+  readonly id: string;
+  readonly name: string;
+}
 
 /**
  * Represents an element in a Penpot library.

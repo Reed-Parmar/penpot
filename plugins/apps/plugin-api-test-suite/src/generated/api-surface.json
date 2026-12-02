@@ -305,10 +305,13 @@
       "transformInVariant"
     ],
     "LibraryContext": [
+      "applyPendingUpdates",
       "availableLibraries",
       "connectLibrary",
       "connected",
+      "getPendingUpdates",
       "local",
+      "revokeUpdateApproval",
       "tokensSource"
     ],
     "LibraryElement": ["id", "libraryId", "name", "path"],
@@ -377,6 +380,7 @@
     ],
     "Path": ["commands", "d", "fills", "type"],
     "PathCommand": ["command", "params"],
+    "PendingLibraryUpdate": ["id", "name"],
     "Penpot": ["closePlugin", "off", "on", "ui", "utils"],
     "PenpotLocation": ["baseUrl", "href", "params"],
     "PenpotMgmt": [
@@ -5452,6 +5456,24 @@
         "type": "LibrarySummary",
         "array": true
       },
+      "getPendingUpdates": {
+        "decl": "LibraryContext",
+        "kind": "method",
+        "type": "PendingLibraryUpdate",
+        "array": true
+      },
+      "applyPendingUpdates": {
+        "decl": "LibraryContext",
+        "kind": "method",
+        "type": null,
+        "array": false
+      },
+      "revokeUpdateApproval": {
+        "decl": "LibraryContext",
+        "kind": "method",
+        "type": null,
+        "array": false
+      },
       "connectLibrary": {
         "decl": "LibraryContext",
         "kind": "method",
@@ -6619,6 +6641,20 @@
       "params": {
         "decl": "PathCommand",
         "kind": "getset",
+        "type": null,
+        "array": false
+      }
+    },
+    "PendingLibraryUpdate": {
+      "id": {
+        "decl": "PendingLibraryUpdate",
+        "kind": "get",
+        "type": null,
+        "array": false
+      },
+      "name": {
+        "decl": "PendingLibraryUpdate",
+        "kind": "get",
         "type": null,
         "array": false
       }

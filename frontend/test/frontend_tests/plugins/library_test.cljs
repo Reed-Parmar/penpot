@@ -15,7 +15,9 @@
    [app.common.types.component :as ctk]
    [app.common.uuid :as uuid]
    [app.main.data.event :as ev]
+   [app.main.data.notifications :as ntf]
    [app.main.data.workspace.libraries :as dwl]
+   [app.main.data.workspace.mcp :as mcp]
    [app.main.data.workspace.texts :as dwt]
    [app.main.data.workspace.variants :as dwv]
    [app.main.repo :as rp]
@@ -36,6 +38,195 @@
    [potok.v2.core :as ptk]))
 
 (def ^:private plugin-id "00000000-0000-0000-0000-000000000000")
+
+(defn- ^:async with-pending-library-updates
+  [check]
+  (let [file-id    (uuid/next)
+        library-id (uuid/next)
+        dependency (uuid/next)
+        other-file (uuid/next)
+        other-lib  (uuid/next)
+        linked     {:id library-id :name "Shared library" :library-of file-id :revn 1}
+        other-link {:id other-lib :name "Other library" :library-of other-file :revn 1}
+        store      (ptk/store {:state {:current-file-id file-id
+                                       :profile {:id (uuid/next)}
+                                       :mcp {:connection-requested true
+                                             :connection-status "connected"
+                                             :session-id "test"
+                                             :library-approval-epoch (js/Symbol)}
+                                       :permissions {:can-edit true}
+                                       :files {file-id {:id file-id :name "Consuming file" :data {:id file-id}}
+                                               library-id linked
+                                               dependency {:id dependency :library-of file-id :revn 1}
+                                               other-file {:id other-file :name "Other file" :data {:id other-file}}
+                                               other-lib other-link}}})
+        syncs      (atom [])
+        context    (library/library-subcontext plugin-id)]
+    (await
+     (mock/with-mocks*
+       {st/state store
+        st/emit! (mock/stub (fn [& events] (apply ptk/emit! store events)))
+        dwl/get-pending-library-updates
+        (mock/stub (fn [state]
+                     (let [id (:current-file-id state)]
+                       (rx/of (cond
+                                (and (get-in state [:permissions :can-edit]) (= id file-id)) [linked]
+                                (and (get-in state [:permissions :can-edit]) (= id other-file)) [other-link]
+                                :else [])))))
+        dwl/apply-pending-library-updates (mock/stub (fn [file libraries]
+                                                       (swap! syncs conj [file libraries])))}
+       (await (check {:context context
+                      :store store
+                      :mcp-context (library/library-subcontext r/mcp-plugin-id)
+                      :file-id file-id
+                      :other-file other-file
+                      :other-lib other-lib
+                      :library-id library-id
+                      :dependency dependency
+                      :syncs syncs}))))))
+
+(defn- ^:async request-library-update
+  [^js context store & [scope]]
+  (let [^js request (await (.applyPendingUpdates context nil scope))
+        id      (.-approvalId request)]
+    (t/is (= "awaiting-approval" (.-status request)))
+    (await (async/wait-for-store store #(= id (get-in @store [:notification :tag]))
+                                 "approval prompt is visible"))
+    id))
+
+(defn- ^:async rejected-approval?
+  [^js context id]
+  (try
+    (await (.applyPendingUpdates context id))
+    false
+    (catch :default _
+      true)))
+
+(t/deftest ^:async library-updates-require-user-approval-and-apply-once
+  (await
+   (with-pending-library-updates
+     (^:async fn [{:keys [^js context store file-id library-id syncs]}]
+       (let [id      (await (request-library-update context store))
+             waiting (await (.applyPendingUpdates context id))]
+         (t/is (= "awaiting-approval" (.-status waiting)))
+         (t/is (empty? @syncs))
+         ((get-in @store [:notification :accept :callback]))
+         (let [applied (await (.applyPendingUpdates context id))]
+           (t/is (= "applied" (.-status applied)))
+           (t/is (= [[file-id [library-id]]] @syncs)))
+         (t/is (await (rejected-approval? context id)))
+         (t/is (= 1 (count @syncs))))))))
+
+(t/deftest ^:async library-update-approval-cannot-apply-different-revisions
+  (doseq [changed-library [:library-id :dependency]]
+    (await
+     (with-pending-library-updates
+       (^:async fn [{:keys [context store syncs] :as fixture}]
+         (let [library-id (get fixture changed-library)
+               id         (await (request-library-update context store))]
+           ((get-in @store [:notification :accept :callback]))
+           (ptk/emit! store #(assoc-in % [:files library-id :revn] 2))
+           (await (async/wait-for-store store #(= 2 (get-in @store [:files library-id :revn]))
+                                        "library revision changed"))
+           (t/is (await (rejected-approval? context id)))
+           (t/is (empty? @syncs))))))))
+
+(t/deftest ^:async a-declined-library-update-cannot-be-applied
+  (await
+   (with-pending-library-updates
+     (^:async fn [{:keys [context store syncs]}]
+       (ptk/emit! store (ntf/dialog :content "Updates available" :tag :sync-dialog))
+       (await (async/wait-for-store store #(= :sync-dialog (get-in @store [:notification :tag]))
+                                    "standard update notice is visible"))
+       (let [id (await (request-library-update context store))]
+         ((get-in @store [:notification :cancel :callback]))
+         (t/is (await (rejected-approval? context id)))
+         (t/is (empty? @syncs))
+         (await (async/wait-for-store store #(= :sync-dialog (get-in @store [:notification :tag]))
+                                      "declining restores the standard update notice")))))))
+
+(t/deftest ^:async mcp-library-approval-reports-a-view-only-file
+  (await
+   (with-pending-library-updates
+     (^:async fn [{:keys [^js mcp-context store syncs]}]
+       (let [id (await (request-library-update mcp-context store "session"))]
+         (try
+           ((get-in @store [:notification :accept :callback]))
+           (ptk/emit! store #(assoc-in % [:permissions :can-edit] false))
+           (await (async/wait-for-store store #(false? (get-in @store [:permissions :can-edit]))
+                                        "the file is view-only"))
+           (let [error (try
+                         (await (.applyPendingUpdates mcp-context id))
+                         nil
+                         (catch :default cause cause))]
+             (t/is (= ::r/read-only (:type (ex-data error))))
+             (t/is (empty? @syncs)))
+           (finally
+             (.revokeUpdateApproval mcp-context id))))))))
+
+(t/deftest ^:async mcp-library-approval-can-be-granted-up-front-and-reused
+  (await
+   (with-pending-library-updates
+     (^:async fn [{:keys [^js mcp-context store file-id library-id other-file other-lib syncs]}]
+       (ptk/emit! store #(dissoc % :current-file-id :permissions))
+       (await (async/wait-for-store store #(nil? (:current-file-id @store)) "no file is open"))
+       (let [id (await (request-library-update mcp-context store "session"))]
+         (try
+           (let [waiting (await (.applyPendingUpdates mcp-context id))]
+             (t/is (= "awaiting-approval" (.-status waiting)))
+             (t/is (empty? @syncs)))
+           ((get-in @store [:notification :accept :callback]))
+           (let [checked (await (.applyPendingUpdates mcp-context id))]
+             (t/is (= "no-updates" (.-status checked)))
+             (t/is (= "session" (.-scope checked))))
+           (t/is (await (rejected-approval? mcp-context (str (uuid/next)))))
+           (doseq [target [file-id other-file]]
+             (ptk/emit! store #(assoc % :current-file-id target :permissions {:can-edit true}))
+             (await (async/wait-for-store store #(= target (:current-file-id @store)) "the target file is open"))
+             (let [applied (await (.applyPendingUpdates mcp-context id))]
+               (t/is (= "applied" (.-status applied)))
+               (t/is (= "session" (.-scope applied)))))
+           (.revokeUpdateApproval mcp-context id)
+           (t/is (await (rejected-approval? mcp-context id)))
+           (t/is (= [[file-id [library-id]] [other-file [other-lib]]] @syncs))
+           (finally
+             (ptk/emit! store (mcp/revoke-library-update-approvals)))))))))
+
+(t/deftest ^:async mcp-library-approval-can-be-extended-and-revoked-in-penpot
+  (await
+   (with-pending-library-updates
+     (^:async fn [{:keys [^js mcp-context store file-id library-id syncs]}]
+       (let [id (await (request-library-update mcp-context store))]
+         (try
+           ((get-in @store [:notification :links 0 :callback]))
+           (let [applied (await (.applyPendingUpdates mcp-context id))]
+             (t/is (= "session" (.-scope applied))))
+           (let [epoch (get-in @store [:mcp :library-approval-epoch])]
+             (ptk/emit! store (mcp/revoke-library-update-approvals))
+             (await (async/wait-for-store store #(not= epoch (get-in @store [:mcp :library-approval-epoch]))
+                                          "the user revoked library approval")))
+           (t/is (await (rejected-approval? mcp-context id)))
+           (t/is (= [[file-id [library-id]]] @syncs))
+           (finally
+             (ptk/emit! store (mcp/revoke-library-update-approvals)))))))))
+
+(t/deftest ^:async mcp-library-approval-expires-when-the-tab-disconnects
+  (await
+   (with-pending-library-updates
+     (^:async fn [{:keys [^js mcp-context store syncs]}]
+       (let [id (await (request-library-update mcp-context store "session"))]
+         (try
+           ((get-in @store [:notification :accept :callback]))
+           (ptk/emit! store (mcp/update-mcp-connection-status "disconnected"))
+           (await (async/wait-for-store store #(= "disconnected" (get-in @store [:mcp :connection-status]))
+                                        "the MCP tab disconnected"))
+           (ptk/emit! store (mcp/update-mcp-connection-status "connected" "test"))
+           (await (async/wait-for-store store #(= "connected" (get-in @store [:mcp :connection-status]))
+                                        "the MCP tab reconnected"))
+           (t/is (await (rejected-approval? mcp-context id)))
+           (t/is (empty? @syncs))
+           (finally
+             (ptk/emit! store (mcp/revoke-library-update-approvals)))))))))
 
 (defn- file-with-component
   []
